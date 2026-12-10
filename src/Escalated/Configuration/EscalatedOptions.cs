@@ -335,6 +335,71 @@ public class EmailOptions
     /// <see cref="SmtpOptions.Host"/> is set no email is sent, and that is logged once.
     /// </summary>
     public SmtpOptions Smtp { get; set; } = new();
+
+    /// <summary>
+    /// Agent reply by email (configuration section <c>Escalated:Email:AgentReplies</c>).
+    /// Off by default. Each value can also be changed on the admin Settings page; a
+    /// saved setting wins over this. See docs/agent-email-replies.md.
+    /// </summary>
+    public AgentReplyOptions AgentReplies { get; set; } = new();
+
+    /// <summary>
+    /// What an emailed reply does to a resolved or closed ticket
+    /// (<c>Escalated:Email:ReopenOnReply</c>), for requester and agent replies.
+    /// </summary>
+    public ReopenOnReplyOptions ReopenOnReply { get; set; } = new();
+
+    /// <summary>
+    /// Cut quoted history ("On ... wrote:", Outlook's From/Sent block, the
+    /// "Reply above this line" marker) from a requester's emailed reply before it
+    /// is saved. Default false. An agent's emailed reply is always cut.
+    /// </summary>
+    public bool StripQuotedRequesterReplies { get; set; }
+}
+
+/// <summary>
+/// Agent reply by email: while <see cref="Enabled"/> (and with
+/// <see cref="EmailOptions.InboundSecret"/> set), a staff member's notifications
+/// carry a Reply-To bound to them, and their reply from their own mailbox posts on
+/// the ticket and is emailed to the customer.
+/// </summary>
+public class AgentReplyOptions
+{
+    /// <summary>Default false: agent notifications keep the ticket's Reply-To.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>DMARC must pass, or SPF and DKIM must both pass aligned with the From domain. Default true.</summary>
+    public bool RequireAuthentication { get; set; } = true;
+
+    /// <summary>Sender domains allowed to reply, e.g. <c>example.com</c>. Empty: any domain.</summary>
+    public List<string> AllowedDomains { get; set; } = new();
+
+    /// <summary>Email the staff member (at their stored address) when their reply is rejected, at most three times an hour. Default true.</summary>
+    public bool NotifyOnRejection { get; set; } = true;
+
+    /// <summary>
+    /// Postmark and Mailgun report sender checks only through an
+    /// Authentication-Results header, which the sender can also write. Such a
+    /// header counts only when its authserv-id (the name your own receiving
+    /// server writes, e.g. <c>mx.example.com</c>) is listed here. Empty: those
+    /// replies fail sender authentication (<c>authentication_not_configured</c>).
+    /// SES verdicts do not need this.
+    /// </summary>
+    public List<string> TrustedAuthservIds { get; set; } = new();
+}
+
+/// <summary>
+/// Each value is <c>always</c> (reopen a resolved or closed ticket),
+/// <c>resolved_only</c> (reopen a resolved ticket, leave a closed one closed) or
+/// <c>never</c>. An unknown value falls back to the default.
+/// </summary>
+public class ReopenOnReplyOptions
+{
+    /// <summary>Default <c>always</c>, as before.</summary>
+    public string Requester { get; set; } = "always";
+
+    /// <summary>Default <c>never</c>.</summary>
+    public string Agent { get; set; } = "never";
 }
 
 /// <summary>SMTP settings for <c>SmtpMailTransport</c> (configuration section <c>Escalated:Email:Smtp</c>).</summary>

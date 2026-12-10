@@ -1,7 +1,9 @@
+using Escalated.Authorization;
 using Escalated.Configuration;
 using Escalated.Data;
 using Escalated.Models;
 using Escalated.Services;
+using Escalated.Services.Email;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -30,6 +32,11 @@ namespace Escalated.Notifications;
 /// user's email from <see cref="IUserDirectory"/>; agents and followers come from
 /// <see cref="IUserDirectory"/>. Nobody is emailed about their own action. A failed
 /// delivery is logged and never fails the change that caused it.
+///
+/// <para>While agent replies by email are on (see docs/agent-email-replies.md), each
+/// staff recipient who is not the ticket's requester gets a Reply-To bound to them
+/// and a line saying how to answer by email; everyone else keeps the ticket's
+/// Reply-To. With the option off, every message is exactly as before.</para>
 /// </summary>
 public class EmailNotificationSender : IEscalatedNotificationSender
 {
@@ -38,19 +45,25 @@ public class EmailNotificationSender : IEscalatedNotificationSender
     private readonly EscalatedDbContext _db;
     private readonly EscalatedOptions _options;
     private readonly ILogger<EmailNotificationSender> _logger;
+    private readonly InboundEmailSettings? _replySettings;
+    private readonly TicketAccess? _access;
 
     public EmailNotificationSender(
         IEscalatedMailTransport transport,
         IUserDirectory users,
         EscalatedDbContext db,
         IOptions<EscalatedOptions> options,
-        ILogger<EmailNotificationSender> logger)
+        ILogger<EmailNotificationSender> logger,
+        InboundEmailSettings? replySettings = null,
+        TicketAccess? access = null)
     {
         _transport = transport;
         _users = users;
         _db = db;
         _options = options.Value;
         _logger = logger;
+        _replySettings = replySettings;
+        _access = access;
     }
 
     private EmailOptions Email => _options.Email;
@@ -60,10 +73,10 @@ public class EmailNotificationSender : IEscalatedNotificationSender
         if (!_transport.IsConfigured) return;
 
         var recipients = new Recipients();
-        recipients.Add(await RequesterEmailAsync(ticket, ct));
-        if (!string.IsNullOrEmpty(ticket.AssignedTo)) recipients.Add(await UserEmailAsync(ticket.AssignedTo, ct));
+        recipients.Add(await RequesterAsync(ticket, ct));
+        if (!string.IsNullOrEmpty(ticket.AssignedTo)) recipients.Add(await UserAsync(ticket.AssignedTo, ticket, ct));
 
-        foreach (var to in recipients) await SendAsync(EmailTemplates.NewTicket(ticket, to, Email), ct);
+        await SendToAllAsync(ticket, recipients, to => EmailTemplates.NewTicket(ticket, to, Email), ct);
     }
 
     public async Task SendReplyNotificationAsync(Reply reply, Ticket ticket, CancellationToken ct = default)
@@ -73,26 +86,25 @@ public class EmailNotificationSender : IEscalatedNotificationSender
         var authorIsRequester = IsRequesterAuthored(reply, ticket);
         var recipients = new Recipients();
 
-        if (!authorIsRequester) recipients.Add(await RequesterEmailAsync(ticket, ct));
+        if (!authorIsRequester) recipients.Add(await RequesterAsync(ticket, ct));
 
         if (!string.IsNullOrEmpty(ticket.AssignedTo) && reply.AuthorId != ticket.AssignedTo)
-            recipients.Add(await UserEmailAsync(ticket.AssignedTo, ct));
+            recipients.Add(await UserAsync(ticket.AssignedTo, ticket, ct));
 
         foreach (var follower in await FollowerIdsAsync(ticket.Id, ct))
         {
             if (follower == reply.AuthorId || follower == ticket.RequesterId || follower == ticket.AssignedTo) continue;
-            recipients.Add(await UserEmailAsync(follower, ct));
+            recipients.Add(await UserAsync(follower, ticket, ct));
         }
 
-        foreach (var to in recipients) await SendAsync(EmailTemplates.TicketReply(ticket, reply, to, Email), ct);
+        await SendToAllAsync(ticket, recipients, to => EmailTemplates.TicketReply(ticket, reply, to, Email), ct);
     }
 
     public async Task SendMentionNotificationAsync(Reply reply, Ticket ticket, string mentionedUserId, CancellationToken ct = default)
     {
         if (!_transport.IsConfigured || mentionedUserId == reply.AuthorId) return;
 
-        var to = await UserEmailAsync(mentionedUserId, ct);
-        if (to is not null) await SendAsync(EmailTemplates.Mention(ticket, reply, to, Email), ct);
+        await SendToUserAsync(ticket, mentionedUserId, to => EmailTemplates.Mention(ticket, reply, to, Email), ct);
     }
 
     public Task SendAssignmentNotificationAsync(Ticket ticket, string agentId, CancellationToken ct = default) =>
@@ -102,8 +114,7 @@ public class EmailNotificationSender : IEscalatedNotificationSender
     {
         if (!_transport.IsConfigured || agentId == causerId) return;
 
-        var to = await UserEmailAsync(agentId, ct);
-        if (to is not null) await SendAsync(EmailTemplates.Assigned(ticket, to, Email), ct);
+        await SendToUserAsync(ticket, agentId, to => EmailTemplates.Assigned(ticket, to, Email), ct);
     }
 
     public Task SendStatusChangeNotificationAsync(Ticket ticket, string oldStatus, string newStatus, CancellationToken ct = default) =>
@@ -114,35 +125,44 @@ public class EmailNotificationSender : IEscalatedNotificationSender
         if (!_transport.IsConfigured) return;
 
         var recipients = new Recipients();
-        if (causerId is null || causerId != ticket.RequesterId) recipients.Add(await RequesterEmailAsync(ticket, ct));
+        if (causerId is null || causerId != ticket.RequesterId) recipients.Add(await RequesterAsync(ticket, ct));
 
         foreach (var follower in await FollowerIdsAsync(ticket.Id, ct))
         {
             if (follower == causerId || follower == ticket.RequesterId) continue;
-            recipients.Add(await UserEmailAsync(follower, ct));
+            recipients.Add(await UserAsync(follower, ticket, ct));
         }
 
-        foreach (var to in recipients) await SendAsync(EmailTemplates.StatusChanged(ticket, oldStatus, newStatus, to, Email), ct);
+        await SendToAllAsync(ticket, recipients, to => EmailTemplates.StatusChanged(ticket, oldStatus, newStatus, to, Email), ct);
     }
 
     public async Task SendSlaBreachNotificationAsync(Ticket ticket, string breachType, CancellationToken ct = default)
     {
         if (!_transport.IsConfigured || string.IsNullOrEmpty(ticket.AssignedTo)) return;
 
-        var to = await UserEmailAsync(ticket.AssignedTo, ct);
-        if (to is not null) await SendAsync(EmailTemplates.SlaBreachAlert(ticket, breachType, to, Email), ct);
+        await SendToUserAsync(ticket, ticket.AssignedTo, to => EmailTemplates.SlaBreachAlert(ticket, breachType, to, Email), ct);
     }
 
     public async Task SendEscalationNotificationAsync(Ticket ticket, CancellationToken ct = default)
     {
         if (!_transport.IsConfigured || string.IsNullOrEmpty(ticket.AssignedTo)) return;
 
-        var to = await UserEmailAsync(ticket.AssignedTo, ct);
-        if (to is not null) await SendAsync(EmailTemplates.TicketEscalated(ticket, to, Email), ct);
+        await SendToUserAsync(ticket, ticket.AssignedTo, to => EmailTemplates.TicketEscalated(ticket, to, Email), ct);
     }
 
     /// <summary>Nothing extra: the status-change email already tells the requester.</summary>
     public Task SendResolvedNotificationAsync(Ticket ticket, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// The notice to a staff member whose emailed reply did not post, sent to the
+    /// address stored on their account (<see cref="AgentReplyRejection.ToEmail"/>).
+    /// </summary>
+    public async Task SendAgentReplyRejectedNotificationAsync(AgentReplyRejection rejection, CancellationToken ct = default)
+    {
+        if (!_transport.IsConfigured || string.IsNullOrWhiteSpace(rejection.ToEmail)) return;
+
+        await SendAsync(EmailTemplates.AgentReplyRejected(rejection), ct);
+    }
 
     /// <summary>
     /// A reply the requester wrote: by their host user id, or a guest's (no author id,
@@ -154,23 +174,72 @@ public class EmailNotificationSender : IEscalatedNotificationSender
         return reply.AuthorType != "system";
     }
 
-    private async Task<string?> RequesterEmailAsync(Ticket ticket, CancellationToken ct)
+    /// <summary>The requester: the guest email, the ticket's contact, or the requester user.</summary>
+    private async Task<Recipient?> RequesterAsync(Ticket ticket, CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(ticket.GuestEmail)) return ticket.GuestEmail;
+        if (!string.IsNullOrWhiteSpace(ticket.GuestEmail)) return new Recipient(ticket.GuestEmail, null, IsRequester: true);
 
         if (ticket.ContactId is { } contactId)
         {
             var contact = await _db.Contacts.AsNoTracking().Where(c => c.Id == contactId).Select(c => c.Email).FirstOrDefaultAsync(ct);
-            if (!string.IsNullOrWhiteSpace(contact)) return contact;
+            if (!string.IsNullOrWhiteSpace(contact)) return new Recipient(contact, null, IsRequester: true);
         }
 
-        return string.IsNullOrEmpty(ticket.RequesterId) ? null : await UserEmailAsync(ticket.RequesterId, ct);
+        if (string.IsNullOrEmpty(ticket.RequesterId)) return null;
+        var email = await UserEmailAsync(ticket.RequesterId, ct);
+        return email is null ? null : new Recipient(email, ticket.RequesterId, IsRequester: true);
+    }
+
+    /// <summary>A host user, by id, remembering who they are for the Reply-To.</summary>
+    private async Task<Recipient?> UserAsync(string userId, Ticket ticket, CancellationToken ct)
+    {
+        var email = await UserEmailAsync(userId, ct);
+        return email is null ? null : new Recipient(email, userId, IsRequester: userId == ticket.RequesterId);
     }
 
     private async Task<string?> UserEmailAsync(string userId, CancellationToken ct)
     {
         var user = await _users.FindAsync(userId, ct);
         return string.IsNullOrWhiteSpace(user?.Email) ? null : user.Email;
+    }
+
+    private async Task SendToUserAsync(Ticket ticket, string userId, Func<string, EmailMessage> build, CancellationToken ct)
+    {
+        var recipient = await UserAsync(userId, ticket, ct);
+        if (recipient is not null) await SendToAllAsync(ticket, new Recipients { recipient }, build, ct);
+    }
+
+    /// <summary>
+    /// Builds and sends one copy per recipient, adding the reply-by-email parts
+    /// (see <see cref="EmailTemplates.WithReplyHandling"/>) where they apply.
+    /// </summary>
+    private async Task SendToAllAsync(Ticket ticket, Recipients recipients, Func<string, EmailMessage> build, CancellationToken ct)
+    {
+        if (recipients.Count == 0) return;
+
+        var marker = _replySettings is not null && await _replySettings.ReplyMarkerEnabledAsync(ct);
+        var agentReplies = _replySettings is not null && !string.IsNullOrEmpty(Email.InboundSecret)
+            && await _replySettings.AgentRepliesEnabledAsync(ct);
+
+        foreach (var recipient in recipients)
+        {
+            var agentReplyTo = agentReplies ? await AgentReplyToAsync(ticket, recipient, ct) : null;
+            await SendAsync(EmailTemplates.WithReplyHandling(build(recipient.Email), marker, agentReplyTo), ct);
+        }
+    }
+
+    /// <summary>
+    /// The Reply-To bound to a staff recipient who is not the ticket's requester,
+    /// or null for anyone else (they keep the ticket's Reply-To).
+    /// </summary>
+    private async Task<string?> AgentReplyToAsync(Ticket ticket, Recipient recipient, CancellationToken ct)
+    {
+        if (recipient.UserId is null || recipient.IsRequester || _access is null) return null;
+
+        var principal = await _access.PrincipalAsync(recipient.UserId);
+        if (!await _access.IsAgentAsync(principal) && !await _access.IsAdminAsync(principal)) return null;
+
+        return MessageIdUtil.BuildAgentReplyTo(ticket.Id, recipient.UserId, Email.InboundSecret, Email.Domain);
     }
 
     private Task<List<string>> FollowerIdsAsync(int ticketId, CancellationToken ct) =>
@@ -188,14 +257,17 @@ public class EmailNotificationSender : IEscalatedNotificationSender
         }
     }
 
+    /// <summary>One address to send to: who it belongs to, when known, and whether that is the requester.</summary>
+    private sealed record Recipient(string Email, string? UserId, bool IsRequester);
+
     /// <summary>Distinct, non-empty addresses in the order added.</summary>
-    private sealed class Recipients : List<string>
+    private sealed class Recipients : List<Recipient>
     {
-        public new void Add(string? email)
+        public new void Add(Recipient? recipient)
         {
-            if (string.IsNullOrWhiteSpace(email)) return;
-            if (this.Any(e => string.Equals(e, email, StringComparison.OrdinalIgnoreCase))) return;
-            base.Add(email);
+            if (recipient is null || string.IsNullOrWhiteSpace(recipient.Email)) return;
+            if (this.Any(r => string.Equals(r.Email, recipient.Email, StringComparison.OrdinalIgnoreCase))) return;
+            base.Add(recipient);
         }
     }
 }

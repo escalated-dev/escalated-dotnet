@@ -73,6 +73,7 @@ public sealed class SmtpMailTransport : IEscalatedMailTransport
         if (!string.IsNullOrEmpty(message.MessageId)) mail.Headers["Message-ID"] = message.MessageId;
         if (!string.IsNullOrEmpty(message.InReplyTo)) mail.Headers["In-Reply-To"] = message.InReplyTo;
         if (!string.IsNullOrEmpty(message.References)) mail.Headers["References"] = message.References;
+        foreach (var (name, value) in message.Headers) mail.Headers[name] = value;
 
         using var client = new SmtpClient(smtp.Host!, smtp.Port)
         {

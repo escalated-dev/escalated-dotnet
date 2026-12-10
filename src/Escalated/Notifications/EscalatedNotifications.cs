@@ -37,7 +37,25 @@ public interface IEscalatedNotificationSender
     Task SendSlaBreachNotificationAsync(Ticket ticket, string breachType, CancellationToken ct = default);
     Task SendEscalationNotificationAsync(Ticket ticket, CancellationToken ct = default);
     Task SendResolvedNotificationAsync(Ticket ticket, CancellationToken ct = default);
+
+    /// <summary>
+    /// Tells a staff member that their emailed reply did not post, and why (agent
+    /// reply by email). Sent only to the address stored on their account, never to
+    /// the From address of the rejected message. The default sends nothing; the
+    /// default <see cref="EmailNotificationSender"/> emails it.
+    /// </summary>
+    Task SendAgentReplyRejectedNotificationAsync(AgentReplyRejection rejection, CancellationToken ct = default)
+        => Task.CompletedTask;
 }
+
+/// <summary>
+/// A staff member's emailed reply that was rejected, for the notice to them.
+/// </summary>
+/// <param name="UserId">The staff member the signed reply address names.</param>
+/// <param name="ToEmail">The address stored on their account.</param>
+/// <param name="TicketReference">The ticket reference, or <c>#{id}</c> when the ticket is gone.</param>
+/// <param name="Reason">One of the <c>InboundEmailService.Reject*</c> codes that notify.</param>
+public sealed record AgentReplyRejection(string UserId, string ToEmail, string TicketReference, string Reason);
 
 /// <summary>
 /// Sends nothing. Register it to switch notifications off whatever the email settings.
@@ -132,6 +150,60 @@ public static class EmailTemplates
             $"<p>You were mentioned in an internal note on ticket <strong>{Encode(ticket.Reference)}</strong>:</p><blockquote>{Encode(note.Body)}</blockquote>",
             recipientEmail, email);
 
+    /// <summary>The line staff copies carry while agent replies by email are on.</summary>
+    public const string AgentReplyHint = "Reply to this email to answer the customer, or start with #note for an internal note.";
+
+    /// <summary>
+    /// Adds the reply-by-email parts to one recipient's copy of a ticket
+    /// notification: the "reply above this line" marker at the top when
+    /// <paramref name="marker"/> is set, and, when <paramref name="agentReplyTo"/>
+    /// is given, that Reply-To with the hint for staff. Called with neither, the
+    /// message is left exactly as built.
+    /// </summary>
+    public static EmailMessage WithReplyHandling(EmailMessage message, bool marker, string? agentReplyTo)
+    {
+        var prefix = string.Empty;
+        if (marker) prefix += $"<p>{Encode(QuotedReply.MarkerLine)}</p>";
+        if (agentReplyTo is not null)
+        {
+            prefix += $"<p>{Encode(AgentReplyHint)}</p>";
+            message.ReplyTo = agentReplyTo;
+        }
+
+        if (prefix.Length > 0) message.Body = prefix + message.Body;
+        return message;
+    }
+
+    /// <summary>
+    /// The notice for a staff member whose emailed reply did not post. Marked
+    /// <c>Auto-Submitted: auto-generated</c> so an out-of-office responder does not
+    /// answer it, and with no Reply-To, so replying to it cannot post on a ticket.
+    /// </summary>
+    public static EmailMessage AgentReplyRejected(AgentReplyRejection rejection)
+    {
+        var reason = AgentReplyRejectionReasons.TryGetValue(rejection.Reason, out var text) ? text : "it could not be accepted.";
+        return new EmailMessage
+        {
+            Subject = $"Your reply to {rejection.TicketReference} did not post",
+            Body = $"<p>Your emailed reply to ticket <strong>{Encode(rejection.TicketReference)}</strong> did not post: {Encode(reason)}</p>"
+                + "<p>Open the ticket to reply there instead.</p>",
+            ToEmail = rejection.ToEmail,
+            Headers = { ["Auto-Submitted"] = "auto-generated" },
+        };
+    }
+
+    /// <summary>What the rejection notice says for each reason code (escalated-laravel's wording).</summary>
+    public static readonly IReadOnlyDictionary<string, string> AgentReplyRejectionReasons = new Dictionary<string, string>
+    {
+        ["sender_mismatch"] = "it was sent from an address that does not match your account.",
+        ["not_authenticated"] = "your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass).",
+        ["authentication_not_configured"] = "sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email.",
+        ["domain_not_allowed"] = "replies by email are not accepted from your email domain.",
+        ["no_access"] = "you no longer have access to this ticket.",
+        ["ticket_not_found"] = "the ticket no longer exists.",
+        ["empty_body"] = "no new text was found above the quoted message.",
+    };
+
     /// <summary>HTML-encodes a ticket field for an email body.</summary>
     public static string Encode(string? value) => System.Net.WebUtility.HtmlEncode(value ?? string.Empty);
 
@@ -172,4 +244,10 @@ public class EmailMessage
     /// is configured.
     /// </summary>
     public string? ReplyTo { get; set; }
+
+    /// <summary>
+    /// Extra headers, such as <c>Auto-Submitted</c> on the agent reply rejection
+    /// notice. Empty on ticket notifications.
+    /// </summary>
+    public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
 }

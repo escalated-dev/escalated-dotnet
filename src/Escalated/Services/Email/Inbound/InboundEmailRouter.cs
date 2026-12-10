@@ -57,6 +57,9 @@ public class InboundEmailRouter
         _options = options;
     }
 
+    /// <summary>The options this router was built with (the inbound secret signs reply addresses).</summary>
+    internal EscalatedOptions Options => _options;
+
     /// <summary>
     /// Resolve the inbound email to an existing ticket, or <c>null</c>
     /// when no match (caller should create a new ticket).
