@@ -5,6 +5,7 @@ using Escalated.Controllers.Widget;
 using Escalated.Data;
 using Escalated.Models;
 using Escalated.Services;
+using Escalated.Services.Email;
 using Escalated.Ui;
 using Escalated.Widget;
 using Microsoft.AspNetCore.Authorization;
@@ -52,7 +53,26 @@ public partial class AdminPageController : ControllerBase
     {
         GuestSettings.GuestTicketsEnabled, "show_powered_by", "knowledge_base_public", GuestSettings.WidgetEnabled,
         "two_factor_required",
+        InboundEmailSettings.AgentRepliesEnabledKey, InboundEmailSettings.AgentRepliesRequireAuthenticationKey,
+        InboundEmailSettings.AgentRepliesNotifyOnRejectionKey, InboundEmailSettings.StripQuotedRequesterRepliesKey,
     };
+
+    [GeneratedRegex("^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9-]{2,63}$")]
+    private static partial Regex DomainName();
+
+    [GeneratedRegex("^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$")]
+    private static partial Regex AuthservId();
+
+    /// <summary>
+    /// The settings the Settings page may save: <see cref="SupportedSettings"/>, the
+    /// reopen and quoted-history options, and the agent reply options while an
+    /// inbound secret is set (the agent addresses are signed with it).
+    /// </summary>
+    private IReadOnlyList<string> Supported() =>
+        SupportedSettings
+            .Concat(string.IsNullOrEmpty(_options.Email.InboundSecret) ? Array.Empty<string>() : InboundEmailSettings.AgentReplyKeys)
+            .Concat(InboundEmailSettings.ReplyHandlingKeys)
+            .ToList();
 
     private readonly EscalatedDbContext _db;
     private readonly SettingsService _settings;
@@ -80,22 +100,43 @@ public partial class AdminPageController : ControllerBase
     public async Task<IActionResult> Settings(CancellationToken ct)
     {
         async Task<bool> On(string key) => await GuestSettings.IsOnAsync(_settings, key, ct);
+        var replies = new InboundEmailSettings(_settings, _options);
+        var secretSet = !string.IsNullOrEmpty(_options.Email.InboundSecret);
+
+        var settings = new Dictionary<string, object?>
+        {
+            [GuestSettings.GuestTicketsEnabled] = await On(GuestSettings.GuestTicketsEnabled),
+            ["show_powered_by"] = await On("show_powered_by"),
+            ["knowledge_base_public"] = await On("knowledge_base_public"),
+            [GuestSettings.WidgetEnabled] = await On(GuestSettings.WidgetEnabled),
+            ["widget_color"] = await _settings.GetAsync("widget_color", "#4F46E5", ct),
+            ["widget_position"] = await _settings.GetAsync("widget_position", "bottom-right", ct),
+            ["widget_greeting"] = await _settings.GetAsync("widget_greeting", "Hi there! How can we help?", ct),
+            [WidgetOriginPolicy.SettingKey] = await _settings.GetAsync(WidgetOriginPolicy.SettingKey, string.Empty, ct),
+            ["two_factor_required"] = Authorization.AccessFeatures.Truthy(await _settings.GetAsync("two_factor_required", "0", ct)),
+            [InboundEmailSettings.ReopenOnRequesterReplyKey] = await replies.ReopenOnReplyAsync(InboundEmailSettings.RequesterReply, ct),
+            [InboundEmailSettings.ReopenOnAgentReplyKey] = await replies.ReopenOnReplyAsync(InboundEmailSettings.AgentReply, ct),
+            [InboundEmailSettings.StripQuotedRequesterRepliesKey] = await replies.StripQuotedRequesterRepliesAsync(ct),
+        };
+
+        if (secretSet)
+        {
+            settings[InboundEmailSettings.AgentRepliesEnabledKey] = await replies.AgentRepliesEnabledAsync(ct);
+            settings[InboundEmailSettings.AgentRepliesRequireAuthenticationKey] = await replies.AgentRepliesRequireAuthenticationAsync(ct);
+            settings[InboundEmailSettings.AgentRepliesAllowedDomainsKey] = string.Join(", ", await replies.AgentRepliesAllowedDomainsAsync(ct));
+            settings[InboundEmailSettings.AgentRepliesNotifyOnRejectionKey] = await replies.AgentRepliesNotifyOnRejectionAsync(ct);
+            settings[InboundEmailSettings.AgentRepliesTrustedAuthservIdsKey] = string.Join(", ", await replies.TrustedAuthservIdsAsync(ct));
+        }
 
         return UiResults.Render("Escalated/Admin/Settings", new
         {
-            settings = new Dictionary<string, object?>
-            {
-                [GuestSettings.GuestTicketsEnabled] = await On(GuestSettings.GuestTicketsEnabled),
-                ["show_powered_by"] = await On("show_powered_by"),
-                ["knowledge_base_public"] = await On("knowledge_base_public"),
-                [GuestSettings.WidgetEnabled] = await On(GuestSettings.WidgetEnabled),
-                ["widget_color"] = await _settings.GetAsync("widget_color", "#4F46E5", ct),
-                ["widget_position"] = await _settings.GetAsync("widget_position", "bottom-right", ct),
-                ["widget_greeting"] = await _settings.GetAsync("widget_greeting", "Hi there! How can we help?", ct),
-                [WidgetOriginPolicy.SettingKey] = await _settings.GetAsync(WidgetOriginPolicy.SettingKey, string.Empty, ct),
-                ["two_factor_required"] = Authorization.AccessFeatures.Truthy(await _settings.GetAsync("two_factor_required", "0", ct)),
-            },
-            supported_settings = SupportedSettings,
+            settings,
+            supported_settings = Supported(),
+            // Why the agent reply switches are missing: their addresses are signed
+            // with the inbound secret, so without one they could not be issued.
+            agent_replies_notice = secretSet
+                ? null
+                : "Agent replies by email need a signing secret. Set Escalated:Email:InboundSecret in the application configuration to turn them on here.",
             departments = await _present.DepartmentOptionsAsync(ct),
             update_url = $"{AdminBase}/settings",
             // Whether the recurring jobs are running; the page warns when healthy is false.
@@ -114,7 +155,7 @@ public partial class AdminPageController : ControllerBase
         var errors = new Dictionary<string, string>();
         var values = new Dictionary<string, string?>();
 
-        foreach (var key in SupportedSettings.Where(input.Has))
+        foreach (var key in Supported().Where(input.Has))
         {
             var raw = input.String(key);
             if (BooleanSettings.Contains(key))
@@ -139,6 +180,27 @@ public partial class AdminPageController : ControllerBase
                     break;
                 case "widget_greeting" when raw is { Length: > 255 }:
                     errors[key] = "The widget greeting may not be greater than 255 characters.";
+                    break;
+                case InboundEmailSettings.ReopenOnRequesterReplyKey or InboundEmailSettings.ReopenOnAgentReplyKey:
+                    if (InboundEmailSettings.IsReopenMode(raw)) values[key] = raw;
+                    else errors[key] = $"The selected {key.Replace('_', ' ')} is invalid.";
+                    break;
+                case InboundEmailSettings.AgentRepliesAllowedDomainsKey or InboundEmailSettings.AgentRepliesTrustedAuthservIdsKey:
+                    if (raw is { Length: > 2000 })
+                    {
+                        errors[key] = $"The {key.Replace('_', ' ')} field must not be greater than 2000 characters.";
+                        break;
+                    }
+
+                    var items = InboundEmailSettings.ParseList(raw);
+                    var domains = key == InboundEmailSettings.AgentRepliesAllowedDomainsKey;
+                    if (items.FirstOrDefault(item => !(domains ? DomainName() : AuthservId()).IsMatch(item)) is { } invalid)
+                    {
+                        errors[key] = domains ? $"\"{invalid}\" is not a domain name." : $"\"{invalid}\" is not a mail server name.";
+                        break;
+                    }
+
+                    values[key] = string.Join(", ", items);
                     break;
                 case var _ when key == WidgetOriginPolicy.SettingKey:
                     var entries = WidgetOrigins.Split(raw).ToList();
