@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Dependencies:** System.Security.Cryptography.Xml 10.0.16, which brings Microsoft.Bcl.Cryptography 10.0.16 for advisory GHSA-jhxf-6qff-p2jg (CVE-2026-128145, high). 10.0.15 failed the NuGet audit. No host changes needed.
+
 ## [0.2.15] - 2026-11-25
 
 ### Added
