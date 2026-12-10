@@ -154,6 +154,7 @@ throwing. A host that ships Ziggy-compatible routes of its own sets
 | `Escalated/Agent/Dashboard` | `GET support/agent` |
 | `Escalated/Agent/TicketIndex` | `GET support/agent/tickets` |
 | `Escalated/Agent/TicketShow` | `GET support/agent/tickets/{reference}` |
+| `Escalated/Agent/ConnectAiAssistant` | `GET support/agent/ai-assistants` (404 until MCP is on, see docs/mcp.md) |
 | `Escalated/Customer/Index` | `GET support` |
 | `Escalated/Customer/Create` | `GET support/create` |
 | `Escalated/Customer/Show` | `GET support/{reference}` |
@@ -168,6 +169,7 @@ throwing. A host that ships Ziggy-compatible routes of its own sets
 | `Escalated/Admin/Settings/DataRetention` | `GET support/admin/settings/data-retention` |
 | `Escalated/Admin/Settings/DatabaseConnection` | `GET support/admin/settings/database` |
 | `Escalated/Admin/Settings/EmailSettings` | `GET support/admin/settings/email` |
+| `Escalated/Admin/Settings/Mcp` | `GET support/admin/settings/mcp` |
 | `Escalated/Admin/Settings/PublicTickets` | `GET support/admin/settings/public-tickets` |
 | `Escalated/Admin/Departments/Index` | `GET support/admin/departments` |
 | `Escalated/Admin/Departments/Form` | `GET support/admin/departments/create`, `GET support/admin/departments/{id}/edit` |

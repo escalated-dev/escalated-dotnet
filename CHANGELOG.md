@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **MCP server for AI assistants (off by default).** Agents can connect Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients to `POST support/api/v1/mcp` (stateless Streamable HTTP, protocol 2025-06-18 and 2025-03-26) and work tickets as themselves through seven tools: `list_tickets`, `get_ticket`, `search_knowledge_base`, `list_canned_responses`, `add_internal_note`, `reply_to_customer` (only once an admin allows it) and `update_ticket`. Every tool runs in the agent's ticket access scope and checks their permissions while roles and permissions is on. Admins turn it on at Admin > Settings > MCP server (`mcp_enabled`, `mcp_allow_customer_replies`, `mcp_allow_ticket_updates` in the settings table, `Escalated:Mcp` as the fallback); agents make tokens on the new `Escalated/Agent/ConnectAiAssistant` page (`support/agent/ai-assistants`). Until it is on the endpoint and pages answer 404. See docs/mcp.md.
+
+### Upgrading
+- **Run the new `McpServer` migration** (SQLite, PostgreSQL and SQL Server each have one). It adds the nullable `escalated_api_tokens.Kind` column; existing tokens keep `null` and work as before.
+- Tokens made on the connect page (`Kind = "mcp"`) work only on the MCP endpoint: `ApiTokenAuthMiddleware` answers 403 for them elsewhere.
+- `ApiTokenAuthMiddleware` and `EscalatedRateLimitMiddleware` now do nothing when an earlier copy already ran for the request, and the rate limiter keys API token requests by the token hash instead of the token row id (same limit, one bucket per token).
+- Replies and notes can carry `Metadata`: `TicketService.AddReplyAsync` has an overload that takes it and sets it before the events fire.
+- `Escalated/Admin/Settings` gains a `setting_pages` prop and staff get `escalated.mcp_connect_url` while MCP is on. Older frontends ignore both.
+
 ## [0.2.15] - 2026-11-25
 
 ### Added
