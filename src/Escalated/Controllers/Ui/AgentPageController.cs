@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Escalated.Controllers.Ui;
 
@@ -141,6 +142,9 @@ public class AgentPageController : TicketPageControllerBase
             };
             return row;
         }).ToList();
+
+        // AI assist controls (docs/ai-assist.md): null while it is off or has no active connection.
+        props["ai"] = await HttpContext.RequestServices.GetRequiredService<Services.Ai.AiSettings>().PagePropAsync(ct);
 
         props["agents"] = (await AssignableAgentsAsync(ticket, ct))
             .Select(agent => new Dictionary<string, object?> { ["id"] = agent.GetValueOrDefault("id"), ["name"] = agent.GetValueOrDefault("name") })
