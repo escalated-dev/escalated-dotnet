@@ -98,6 +98,17 @@ public partial class AdminPageController : ControllerBase
             supported_settings = SupportedSettings,
             departments = await _present.DepartmentOptionsAsync(ct),
             update_url = $"{AdminBase}/settings",
+            // Settings that have a page of their own, linked from this one.
+            setting_pages = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["key"] = "mcp",
+                    ["label"] = "MCP server",
+                    ["description"] = "Let agents connect AI assistants such as Claude, Cursor or VS Code to work tickets as themselves.",
+                    ["url"] = $"{AdminBase}/settings/mcp",
+                },
+            },
             // Whether the recurring jobs are running; the page warns when healthy is false.
             scheduler = await HttpContext.RequestServices.GetRequiredService<Services.SchedulerHeartbeat>().StatusAsync(ct),
         });

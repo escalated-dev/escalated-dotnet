@@ -66,6 +66,9 @@ public static class UiRoutes
         ["escalated.agent.notifications.index"] = "{prefix}/agent/notifications",
         ["escalated.agent.notifications.read"] = "{prefix}/agent/notifications/{id}/read",
         ["escalated.agent.notifications.read-all"] = "{prefix}/agent/notifications/read-all",
+        ["escalated.agent.mcp.index"] = "{prefix}/agent/ai-assistants",
+        ["escalated.agent.mcp.tokens.store"] = "{prefix}/agent/ai-assistants/tokens",
+        ["escalated.agent.mcp.tokens.destroy"] = "{prefix}/agent/ai-assistants/tokens/{token}",
 
         // Admin tickets
         ["escalated.admin.tickets.index"] = "{prefix}/admin/tickets",
@@ -110,6 +113,8 @@ public static class UiRoutes
         ["escalated.admin.settings.email.update"] = "{prefix}/admin/settings/email",
         ["escalated.admin.settings.public-tickets"] = "{prefix}/admin/settings/public-tickets",
         ["escalated.admin.settings.public-tickets.update"] = "{prefix}/admin/settings/public-tickets",
+        ["escalated.admin.settings.mcp"] = "{prefix}/admin/settings/mcp",
+        ["escalated.admin.settings.mcp.update"] = "{prefix}/admin/settings/mcp",
         // Two-factor enrolment and the challenge (ADR 2026-10-29-configurable-access-features).
         ["escalated.admin.two-factor.index"] = "{prefix}/admin/settings/two-factor",
         ["escalated.admin.two-factor.setup"] = "{prefix}/admin/settings/two-factor/setup",
