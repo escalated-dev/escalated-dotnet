@@ -104,6 +104,7 @@
 
 **Email**
 - Inbound from Postmark, Mailgun and AWS SES
+- Staff can answer a notification by replying to it (off by default)
 - Signed Reply-To verification
 - Replies accepted only from the requester
 - Threading with Message-ID headers
@@ -173,7 +174,7 @@ SLA checks, escalation rules, automations, delayed workflow actions and snooze w
 - [All features](docs/features.md) · [Getting started](docs/getting-started.md) · [The Inertia UI](docs/inertia-ui.md)
 - [Customization, real-time and localization](docs/customization.md) · [Architecture, models and events](docs/architecture.md) · [API endpoints](docs/api-endpoints.md)
 - [Access control](docs/access-control.md) · [Ticket access and routing](docs/ticket-access-and-routing.md) · [Workflows](docs/workflows.md)
-- [Inbound email](docs/inbound-email.md) · [Notification emails](docs/notification-emails.md) · [Guest access](docs/guest-access.md)
+- [Inbound email](docs/inbound-email.md) · [Agent reply by email](docs/agent-email-replies.md) · [Notification emails](docs/notification-emails.md) · [Guest access](docs/guest-access.md)
 - [Embedding the widget](docs/embedding-the-widget.md) · [Embedding the admin](docs/embedding-admin.md) · [Agent panel](docs/agent-panel.md)
 - [Plugins](docs/plugins.md) · [Newsletters](docs/newsletters.md) · [Development and testing](docs/development.md)
 

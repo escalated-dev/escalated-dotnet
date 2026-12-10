@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Agent reply by email** (off by default). With `Escalated:Email:AgentReplies:Enabled` (or `agent_replies_enabled` on the admin Settings page) and an inbound secret set, ticket notifications to staff carry a Reply-To signed for the recipient, `reply+{ticket}.a{user}.{mac}@{Domain}`. A reply to it posts on the ticket as that person, or as an internal note when its first line is `#note`. The From address, ticket access, allowed domains and sender authentication are checked first; sender authentication fails closed (SES verdicts, or an `Authentication-Results` header from a trusted authserv-id). A rejected reply never opens a ticket, the webhook response gives the `reason`, and the person is told why at their stored address, at most three times an hour. See docs/agent-email-replies.md.
+- **Reopen on emailed replies** is now a setting for requesters (`reopen_on_requester_reply`, default `always`, as before) and staff (`reopen_on_agent_reply`, default `never`), with `resolved_only` in between.
+- **Quoted history** can be cut off requester replies (`strip_quoted_requester_replies`, default off). Notifications carry a `##- Reply above this line -##` marker only while one of these options is on.
+- Postmark, Mailgun and SES messages now carry their headers (Mailgun's `message-headers` included), and `EmailMessage.Headers` lets a transport send extra headers.
+
 ## [0.2.15] - 2026-11-25
 
 ### Added
