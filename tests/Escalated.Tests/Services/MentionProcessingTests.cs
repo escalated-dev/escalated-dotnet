@@ -1,6 +1,9 @@
+using System.Security.Claims;
+using Escalated.Authorization;
 using Escalated.Models;
 using Escalated.Notifications;
 using Escalated.Services;
+using Microsoft.AspNetCore.Authorization;
 using Moq;
 using Xunit;
 
@@ -41,13 +44,33 @@ public class MentionProcessingTests
             => Task.FromResult(_entries.FirstOrDefault(e => e.Id == id));
     }
 
+    /// <summary>
+    /// A <see cref="TicketAccess"/> whose agent policy passes only for <paramref name="staffIds"/>,
+    /// with the default visibility ("all").
+    /// </summary>
+    private static TicketAccess Access(Escalated.Data.EscalatedDbContext db, params string[] staffIds)
+    {
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<object?>(), It.IsAny<string>()))
+            .ReturnsAsync((ClaimsPrincipal user, object? _, string policy) =>
+                policy == EscalatedPolicies.Agent && staffIds.Contains(user.FindFirst(ClaimTypes.NameIdentifier)?.Value)
+                    ? AuthorizationResult.Success()
+                    : AuthorizationResult.Failed());
+        return new TicketAccess(TestHelpers.DefaultOptions(), authorization.Object, db);
+    }
+
     private static (TicketService tickets, MentionService mentions, Mock<IEscalatedNotificationSender> notifier,
-        Escalated.Data.EscalatedDbContext db) Build(params UserDirectoryEntry[] agents)
+        Escalated.Data.EscalatedDbContext db) Build(params UserDirectoryEntry[] agents) =>
+        Build(agents, agents.Select(a => a.Id).ToArray());
+
+    private static (TicketService tickets, MentionService mentions, Mock<IEscalatedNotificationSender> notifier,
+        Escalated.Data.EscalatedDbContext db) Build(UserDirectoryEntry[] users, string[] staffIds)
     {
         var db = TestHelpers.CreateInMemoryDb();
         var events = TestHelpers.MockEventDispatcher();
         var notifier = new Mock<IEscalatedNotificationSender>();
-        var mentions = new MentionService(db, new FakeUserDirectory(agents), notifier.Object);
+        var mentions = new MentionService(db, new FakeUserDirectory(users), notifier.Object, Access(db, staffIds));
         var tickets = new TicketService(db, events.Object, TestHelpers.DefaultOptions(), mentions);
         return (tickets, mentions, notifier, db);
     }
@@ -146,6 +169,39 @@ public class MentionProcessingTests
         await mentions.ProcessMentionsAsync(note, ticket);
 
         Assert.Single(db.Mentions);
+    }
+
+    [Fact]
+    public async Task InternalNote_MentioningSomeoneWhoIsNotStaff_PersistsAndNotifiesNothing()
+    {
+        // Grace is in the user directory but holds no staff role: a requester, say.
+        var (tickets, _, notifier, db) = Build(new[] { Grace, Hopper }, new[] { Hopper.Id });
+        var ticket = await tickets.CreateAsync("Subject", "desc");
+
+        await tickets.AddReplyAsync(ticket, "@grace is unhappy, cc @ghopper", authorId: "1", isNote: true);
+
+        var mention = Assert.Single(db.Mentions);
+        Assert.Equal(Hopper.Id, mention.UserId);
+        notifier.Verify(n => n.SendMentionNotificationAsync(
+            It.IsAny<Reply>(), It.IsAny<Ticket>(), Grace.Id, It.IsAny<CancellationToken>()), Times.Never);
+        notifier.Verify(n => n.SendMentionNotificationAsync(
+            It.IsAny<Reply>(), It.IsAny<Ticket>(), Hopper.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task InternalNote_WithoutTicketAccess_NotifiesNobody()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var notifier = new Mock<IEscalatedNotificationSender>();
+        var mentions = new MentionService(db, new FakeUserDirectory(Grace), notifier.Object);
+        var tickets = new TicketService(db, TestHelpers.MockEventDispatcher().Object, TestHelpers.DefaultOptions(), mentions);
+        var ticket = await tickets.CreateAsync("Subject", "desc");
+
+        await tickets.AddReplyAsync(ticket, "Hey @grace", authorId: "1", isNote: true);
+
+        Assert.Empty(db.Mentions);
+        notifier.Verify(n => n.SendMentionNotificationAsync(
+            It.IsAny<Reply>(), It.IsAny<Ticket>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Internal notes are no longer emailed to people who can't see them.** An @-mention in an internal note now notifies only agents and admins (under the `escalated-agent` / `escalated-admin` policies) who can see the ticket. Before, under the default visibility (`all`), any user directory match was notified, so a requester or other non-staff user named in a note got the note's text by email, a `Mention` row and an in-app notification. Hosts that replaced the staff policies with claim-based ones should set `EscalatedOptions.TicketAccessUserResolver` so Escalated can check a mentioned user's claims; without it those users are not notified. Public replies are unchanged (they never process mentions).
+
 ## [0.2.15] - 2026-11-25
 
 ### Added
