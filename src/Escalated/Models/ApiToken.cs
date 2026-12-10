@@ -27,6 +27,13 @@ public class ApiToken
     /// </summary>
     public string? Abilities { get; set; }
 
+    /// <summary>
+    /// What made the token: null for one an admin created, <c>mcp</c> for one an agent made on the
+    /// "Connect an AI assistant" page (see <c>docs/mcp.md</c>), which works only on the MCP endpoint.
+    /// </summary>
+    [MaxLength(32)]
+    public string? Kind { get; set; }
+
     public DateTime? LastUsedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
