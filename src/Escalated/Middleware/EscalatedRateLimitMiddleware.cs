@@ -12,6 +12,7 @@ public class EscalatedRateLimitMiddleware
     private readonly int _maxRequests;
     private readonly TimeSpan _window;
     private static readonly ConcurrentDictionary<string, List<DateTime>> _requestLog = new();
+    private const string CountedKey = "EscalatedRateLimited";
 
     public EscalatedRateLimitMiddleware(RequestDelegate next, int maxRequests = 60, int windowSeconds = 60)
     {
@@ -22,6 +23,13 @@ public class EscalatedRateLimitMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
+        // Counted once per request, even when the host's limiter and the MCP endpoint's both run.
+        if (!context.Items.TryAdd(CountedKey, true))
+        {
+            await _next(context);
+            return;
+        }
+
         var key = GetClientKey(context);
         var now = DateTime.UtcNow;
 
@@ -51,7 +59,10 @@ public class EscalatedRateLimitMiddleware
 
     private static string GetClientKey(HttpContext context)
     {
-        // Prefer API token ID, fall back to IP
+        // Prefer the API token (its hash: unique even across databases), then its ID, then the IP.
+        if (context.Items.TryGetValue("EscalatedApiToken", out var token) && token is Models.ApiToken { TokenHash.Length: > 0 } apiToken)
+            return $"token:{apiToken.TokenHash}";
+
         if (context.Items.TryGetValue("EscalatedApiTokenId", out var tokenId) && tokenId != null)
             return $"token:{tokenId}";
 

@@ -163,6 +163,40 @@ public class EscalatedOptions
     /// <see cref="EscalatedRouteOptions"/>).
     /// </summary>
     public EscalatedRouteOptions Routes { get; set; } = new();
+
+    /// <summary>
+    /// <c>Escalated:Mcp</c>: the MCP server agents connect AI assistants to (see
+    /// <see cref="McpOptions"/> and <c>docs/mcp.md</c>). Off by default.
+    /// </summary>
+    public McpOptions Mcp { get; set; } = new();
+}
+
+/// <summary>
+/// The MCP server (<c>POST {prefix}/api/v1/mcp</c>, configuration section <c>Escalated:Mcp</c>).
+/// The three switches are the fallback until an admin saves Admin &gt; Settings &gt; MCP server,
+/// whose values live in the settings table (<c>mcp_enabled</c>,
+/// <c>mcp_allow_customer_replies</c>, <c>mcp_allow_ticket_updates</c>).
+/// </summary>
+public class McpOptions
+{
+    /// <summary>Whether the endpoint and the agent's connect page answer. Default false.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Whether the <c>reply_to_customer</c> tool is offered. Default false.</summary>
+    public bool AllowCustomerReplies { get; set; }
+
+    /// <summary>Whether the <c>update_ticket</c> tool is offered. Default true.</summary>
+    public bool AllowTicketUpdates { get; set; } = true;
+
+    /// <summary>
+    /// Browser origins, besides this app's own, that may call the endpoint
+    /// (<c>https://tools.example.com</c>). Desktop and command-line clients send no
+    /// <c>Origin</c> and are not affected.
+    /// </summary>
+    public List<string> AllowedOrigins { get; set; } = new();
+
+    /// <summary>Requests per minute per token on the endpoint. Default 60.</summary>
+    public int RequestsPerMinute { get; set; } = 60;
 }
 
 /// <summary>

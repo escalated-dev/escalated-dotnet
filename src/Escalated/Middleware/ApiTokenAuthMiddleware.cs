@@ -2,9 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using Escalated.Data;
 using Escalated.Authorization;
+using Escalated.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Escalated.Middleware;
 
@@ -35,6 +37,14 @@ public class ApiTokenAuthMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
+        // Already authenticated earlier in the pipeline (the MCP endpoint runs its own copy ahead of
+        // the host's): one check, one LastUsedAt update.
+        if (context.Items.ContainsKey("EscalatedApiToken"))
+        {
+            await _next(context);
+            return;
+        }
+
         var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
         if (string.IsNullOrEmpty(authHeader) || !authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
         {
@@ -53,6 +63,14 @@ public class ApiTokenAuthMiddleware
         {
             context.Response.StatusCode = 401;
             await context.Response.WriteAsJsonAsync(new { error = "Invalid or expired API token." });
+            return;
+        }
+
+        // A token an agent made on the "Connect an AI assistant" page works only on the MCP endpoint.
+        if (apiToken.Kind == Mcp.McpSettings.TokenKind && !OnMcpEndpoint(context))
+        {
+            context.Response.StatusCode = 403;
+            await context.Response.WriteAsJsonAsync(new { message = "This token only works with the MCP endpoint." });
             return;
         }
 
@@ -90,6 +108,12 @@ public class ApiTokenAuthMiddleware
         }
 
         await _next(context);
+    }
+
+    private static bool OnMcpEndpoint(HttpContext context)
+    {
+        var options = context.RequestServices.GetService<IOptions<EscalatedOptions>>()?.Value;
+        return options is not null && Mcp.McpGuardMiddleware.IsEndpoint(context.Request, options);
     }
 
     public static string ComputeSha256(string input)
