@@ -169,6 +169,12 @@ public class EscalatedOptions
     /// <see cref="McpOptions"/> and <c>docs/mcp.md</c>). Off by default.
     /// </summary>
     public McpOptions Mcp { get; set; } = new();
+
+    /// <summary>
+    /// <c>Escalated:Ai</c>: AI assist (docs/ai-assist.md). Off by default. Each value is
+    /// the fallback for the matching <c>ai_*</c> admin setting until an admin saves it.
+    /// </summary>
+    public AiOptions Ai { get; set; } = new();
 }
 
 /// <summary>
@@ -197,6 +203,56 @@ public class McpOptions
 
     /// <summary>Requests per minute per token on the endpoint. Default 60.</summary>
     public int RequestsPerMinute { get; set; } = 60;
+}
+
+/// <summary>
+/// AI assist fallbacks (configuration section <c>Escalated:Ai</c>). The admin page
+/// stores its own values in the settings table; these apply only until it does.
+/// </summary>
+public class AiOptions
+{
+    /// <summary>Default off; null reads <c>ESCALATED_AI_ENABLED</c>.</summary>
+    public bool? Enabled { get; set; }
+
+    public int? DefaultConnectionId { get; set; }
+    public bool FeatureSuggestReply { get; set; } = true;
+    public bool FeatureSummarize { get; set; } = true;
+    public bool FeatureRewrite { get; set; } = true;
+
+    /// <summary>Added to every prompt: tone, company facts, sign-off rules.</summary>
+    public string Instructions { get; set; } = string.Empty;
+
+    public bool IncludeInternalNotes { get; set; }
+    public bool IncludeCustomerEmail { get; set; }
+
+    /// <summary>Up to 3 matching published articles in the suggest-reply context.</summary>
+    public bool KnowledgeBase { get; set; } = true;
+
+    public int MaxOutputTokens { get; set; } = 800;
+    public double Temperature { get; set; } = 0.3;
+
+    /// <summary>Per agent.</summary>
+    public int RequestsPerMinute { get; set; } = 10;
+
+    /// <summary>Store prompt and response text (sealed) in the usage log. Off keeps metadata only.</summary>
+    public bool LogContent { get; set; }
+
+    /// <summary>Seconds to wait for the provider. Null reads <c>ESCALATED_AI_TIMEOUT</c>, else 60.</summary>
+    public int? TimeoutSeconds { get; set; }
+
+    /// <summary>Ticket context sent to the provider, in characters (at least 2000); oldest messages go first.</summary>
+    public int MaxContextCharacters { get; set; } = 24000;
+
+    /// <summary>The help desk's name, for the prompt ("an agent at ...") and OpenRouter's X-Title.</summary>
+    public string? AppName { get; set; }
+
+    /// <summary>The help desk's public URL, sent to OpenRouter as HTTP-Referer.</summary>
+    public string? AppUrl { get; set; }
+
+    /// <summary>The timeout in force: <see cref="TimeoutSeconds"/>, then <c>ESCALATED_AI_TIMEOUT</c>, then 60; at least 1.</summary>
+    public int EffectiveTimeoutSeconds =>
+        Math.Max(1, TimeoutSeconds
+            ?? (int.TryParse(Environment.GetEnvironmentVariable("ESCALATED_AI_TIMEOUT"), out var seconds) ? seconds : 60));
 }
 
 /// <summary>

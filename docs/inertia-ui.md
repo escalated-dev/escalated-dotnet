@@ -165,6 +165,7 @@ throwing. A host that ships Ziggy-compatible routes of its own sets
 | `Escalated/Admin/Tickets/Index` | `GET support/admin/tickets` |
 | `Escalated/Admin/Tickets/Show` | `GET support/admin/tickets/{reference}` |
 | `Escalated/Admin/Settings` | `GET support/admin/settings` |
+| `Escalated/Admin/Settings/AiAssist` | `GET support/admin/settings/ai` ([AI assist](ai-assist.md)) |
 | `Escalated/Admin/Settings/CsatSettings` | `GET support/admin/settings/csat` |
 | `Escalated/Admin/Settings/DataRetention` | `GET support/admin/settings/data-retention` |
 | `Escalated/Admin/Settings/DatabaseConnection` | `GET support/admin/settings/database` |
