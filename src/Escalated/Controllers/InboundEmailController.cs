@@ -117,6 +117,7 @@ public class InboundEmailController : ControllerBase
                 outcome = result.Outcome.ToString().ToLowerInvariant(),
                 ticketId = result.TicketId,
                 replyId = result.ReplyId,
+                reason = result.Reason,
                 pendingAttachmentDownloads = result.PendingAttachmentDownloads,
             });
         }

@@ -59,7 +59,9 @@ Every email threads on the ticket:
 - Other notices point `In-Reply-To` and `References` at the anchor.
 
 With `InboundSecret` set, `Reply-To` is the signed `reply+{id}.{hmac8}@{Domain}`
-address, which [inbound email](inbound-email.md) resolves to the ticket.
+address, which [inbound email](inbound-email.md) resolves to the ticket. While
+[agent reply by email](agent-email-replies.md) is on, staff copies get a Reply-To
+signed for the recipient instead.
 
 ## Your own delivery
 

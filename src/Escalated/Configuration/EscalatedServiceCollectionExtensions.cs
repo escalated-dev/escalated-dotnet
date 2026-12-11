@@ -270,6 +270,11 @@ public static class EscalatedServiceCollectionExtensions
         services.AddScoped<IInboundEmailParser, PostmarkInboundParser>();
         services.AddScoped<IInboundEmailParser, MailgunInboundParser>();
         services.AddScoped<InboundEmailService>();
+        // Agent reply by email: the reply-by-email options (settings, then
+        // Escalated:Email) and the per-person cap on rejection notices.
+        services.AddScoped(sp => new Escalated.Services.Email.InboundEmailSettings(
+            sp.GetRequiredService<SettingsService>(), sp.GetRequiredService<IOptions<EscalatedOptions>>()));
+        services.TryAddSingleton<Escalated.Services.Email.IAgentReplyNoticeLimiter, Escalated.Services.Email.MemoryAgentReplyNoticeLimiter>();
 
         services.AddScoped<BounceSuppressionStore>();
         services.AddScoped<ContactSegmentResolver>();

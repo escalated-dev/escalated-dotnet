@@ -32,6 +32,22 @@ public class MailgunInboundParser : IInboundEmailParser
             if (string.IsNullOrEmpty(headers[key])) headers.Remove(key);
         }
 
+        // The full header list (recipient headers, Auto-Submitted, ...). The
+        // threading headers above come from their own fields and are kept.
+        var ordered = MessageHeaders(get("message-headers"));
+        foreach (var (name, value) in ordered)
+        {
+            if (name.Equals("Message-ID", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("In-Reply-To", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("References", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!headers.ContainsKey(name)) headers[name] = value;
+                continue;
+            }
+
+            InboundHeaders.Add(headers, name, value);
+        }
+
         return Task.FromResult(new InboundMessage
         {
             FromEmail = get("sender") ?? get("from") ?? string.Empty,
@@ -45,7 +61,41 @@ public class MailgunInboundParser : IInboundEmailParser
             References = get("References"),
             Headers = headers,
             Attachments = ExtractAttachments(get("attachments")),
+            Authentication = SenderAuthentication.FromOrderedHeaders(ordered),
         });
+    }
+
+    /// <summary>
+    /// Mailgun's <c>message-headers</c> field: a JSON array of <c>[name, value]</c>
+    /// pairs in message order, top first. The first Authentication-Results in it
+    /// is the only one read for sender authentication: it is the one the
+    /// receiving server added, and later ones arrived with the message.
+    /// </summary>
+    private static List<(string Name, string Value)> MessageHeaders(string? json)
+    {
+        var list = new List<(string Name, string Value)>();
+        if (string.IsNullOrWhiteSpace(json)) return list;
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return list;
+            foreach (var pair in document.RootElement.EnumerateArray())
+            {
+                if (pair.ValueKind != JsonValueKind.Array || pair.GetArrayLength() != 2) continue;
+                var name = pair[0];
+                var value = pair[1];
+                if (name.ValueKind != JsonValueKind.String || value.ValueKind != JsonValueKind.String) continue;
+                if (string.IsNullOrEmpty(name.GetString())) continue;
+                list.Add((name.GetString()!, value.GetString()!));
+            }
+        }
+        catch (JsonException)
+        {
+            // Unreadable: no extra headers.
+        }
+
+        return list;
     }
 
     private static string? NullLookup(string _) => null;

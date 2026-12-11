@@ -1,6 +1,9 @@
+using System.Text.RegularExpressions;
+using Escalated.Authorization;
 using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Models;
+using Escalated.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -36,9 +39,44 @@ namespace Escalated.Services.Email.Inbound;
 /// A hosted file that could not be fetched is returned in
 /// <see cref="ProcessResult.PendingAttachmentDownloads"/> so the host can
 /// retry it.</para>
+///
+/// <para>Agent reply by email (off by default, see docs/agent-email-replies.md):
+/// a message sent to a staff member's own signed Reply-To
+/// (<c>reply+{ticket}.a{user}.{mac}@{domain}</c>) is handled by
+/// <see cref="ProcessAgentReplyAsync"/>. It posts on the ticket as that staff
+/// member or is rejected, and never opens a ticket.</para>
 /// </summary>
 public class InboundEmailService
 {
+    // Rejection codes for an agent's emailed reply, in the order they are checked.
+    // Same codes as escalated-laravel's InboundEmailService::REJECT_*.
+    public const string RejectInvalidAddress = "invalid_address";
+    public const string RejectUnknownUser = "unknown_user";
+    public const string RejectTicketNotFound = "ticket_not_found";
+    public const string RejectSenderMismatch = "sender_mismatch";
+    public const string RejectNoAccess = "no_access";
+    public const string RejectDomainNotAllowed = "domain_not_allowed";
+    public const string RejectNotAuthenticated = "not_authenticated";
+    public const string RejectAuthenticationNotConfigured = "authentication_not_configured";
+    public const string RejectEmptyBody = "empty_body";
+
+    /// <summary>Rejections that send no notice: the address does not prove who the user is.</summary>
+    private static readonly HashSet<string> SilentRejections = new() { RejectInvalidAddress, RejectUnknownUser };
+
+    /// <summary>A first line of exactly this (any case) makes an agent's emailed reply an internal note.</summary>
+    public const string NoteCommand = "#note";
+
+    private static readonly Regex HtmlLineBreak =
+        new(@"<br\s*/?>|</(p|div|li|h[1-6])>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex HtmlNoteCommand =
+        new(@"#note\s*(<br\s*/?>)?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex LineBreak = new(@"\r\n|\r|\n", RegexOptions.Compiled);
+
+    /// <summary>Used only when the service is built by hand without one.</summary>
+    private static readonly MemoryAgentReplyNoticeLimiter FallbackNoticeLimiter = new();
+
     private readonly EscalatedDbContext _db;
     private readonly TicketService _tickets;
     private readonly InboundEmailRouter _router;
@@ -47,6 +85,11 @@ public class InboundEmailService
     private readonly IAttachmentStorage? _storage;
     private readonly AttachmentDownloader? _downloader;
     private readonly AttachmentOptions _attachmentOptions;
+    private readonly InboundEmailSettings _replySettings;
+    private readonly TicketAccess? _access;
+    private readonly AccessControl? _accessControl;
+    private readonly IEscalatedNotificationSender? _notifications;
+    private readonly IAgentReplyNoticeLimiter _noticeLimiter;
 
     /// <summary>Never accepted from inbound email or page uploads (same list as Laravel).</summary>
     internal static readonly HashSet<string> BlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -67,7 +110,12 @@ public class InboundEmailService
         IUserDirectory? users = null,
         IAttachmentStorage? storage = null,
         AttachmentDownloader? downloader = null,
-        IOptions<EscalatedOptions>? options = null)
+        IOptions<EscalatedOptions>? options = null,
+        InboundEmailSettings? replySettings = null,
+        TicketAccess? access = null,
+        AccessControl? accessControl = null,
+        IEscalatedNotificationSender? notifications = null,
+        IAgentReplyNoticeLimiter? noticeLimiter = null)
     {
         _db = db;
         _tickets = tickets;
@@ -77,7 +125,14 @@ public class InboundEmailService
         _storage = storage;
         _downloader = downloader;
         _attachmentOptions = options?.Value.Attachments ?? new AttachmentOptions();
+        _replySettings = replySettings ?? new InboundEmailSettings(new SettingsService(db), router.Options);
+        _access = access;
+        _accessControl = accessControl;
+        _notifications = notifications;
+        _noticeLimiter = noticeLimiter ?? FallbackNoticeLimiter;
     }
+
+    private string InboundSecret => _router.Options.Email.InboundSecret;
 
     /// <summary>
     /// Process a parsed inbound message against the existing audit
@@ -89,6 +144,15 @@ public class InboundEmailService
         InboundEmail inboundEmail,
         CancellationToken ct = default)
     {
+        // A reply sent to a staff member's own Reply-To. Handled completely
+        // here: it posts on the ticket as that staff member or is rejected,
+        // and never opens a ticket.
+        var agentAddress = await AgentReplyAddressAsync(message, ct);
+        if (agentAddress is not null)
+        {
+            return await ProcessAgentReplyAsync(message, agentAddress, inboundEmail, ct);
+        }
+
         var ticket = await _router.ResolveTicketAsync(message, ct);
         var author = ticket is null ? null : await ResolveReplyAuthorAsync(ticket, message, ct);
 
@@ -96,16 +160,15 @@ public class InboundEmailService
         {
             var reply = await _tickets.AddReplyAsync(
                 ticket,
-                body: message.Body,
+                body: await RequesterReplyBodyAsync(message, ct),
                 authorId: author.AuthorId,
                 authorType: "inbound_email",
                 isNote: false,
                 ct: ct);
 
-            if (ticket.Status is TicketStatus.Resolved or TicketStatus.Closed)
-            {
-                await _tickets.ChangeStatusAsync(ticket, TicketStatus.Reopened, author.AuthorId, ct);
-            }
+            // reopen_on_requester_reply: by default (always) a resolved or
+            // closed ticket is reopened, as before.
+            await ReopenAfterReplyAsync(ticket, InboundEmailSettings.RequesterReply, author.AuthorId, ct);
 
             inboundEmail.TicketId = ticket.Id;
             inboundEmail.ReplyId = reply.Id;
@@ -175,8 +238,10 @@ public class InboundEmailService
     /// <c>From</c> address is the ticket's guest email, its contact's
     /// email, or its requester user's email; returns <c>null</c> when
     /// the sender is anyone else. Staff identity is never derived from
-    /// <c>From</c>: an agent replying by email is not the requester, so
-    /// the message becomes a new ticket instead.
+    /// <c>From</c>: an agent writing to the ticket's own address is not the
+    /// requester, so the message becomes a new ticket instead. Agent replies by
+    /// email go to the agent's signed address and are handled by
+    /// <see cref="ProcessAgentReplyAsync"/>.
     /// </summary>
     private async Task<ReplyAuthor?> ResolveReplyAuthorAsync(
         Ticket ticket, InboundMessage message, CancellationToken ct)
@@ -209,6 +274,301 @@ public class InboundEmailService
 
     private static string NormalizeEmail(string? email)
         => (email ?? string.Empty).Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// The agent Reply-To this message was sent to, if any. Only looked for while
+    /// agent replies are on and an inbound secret is set; otherwise such a message
+    /// takes the path it always did. The shape is enough to claim the message:
+    /// whether the MAC is valid is decided in <see cref="ProcessAgentReplyAsync"/>,
+    /// so a forged address is rejected rather than opening a ticket.
+    /// </summary>
+    private async Task<string?> AgentReplyAddressAsync(InboundMessage message, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(InboundSecret) || !await _replySettings.AgentRepliesEnabledAsync(ct)) return null;
+
+        return message.RecipientAddresses().FirstOrDefault(MessageIdUtil.IsAgentReplyTo);
+    }
+
+    /// <summary>
+    /// Post a staff member's emailed reply on the ticket, or reject it. An
+    /// automatic reply (out of office) is ignored first, with no notice.
+    ///
+    /// <para>Identity comes from the signed address alone. Each of these must
+    /// hold, in this order, or the message is rejected with the reason shown:</para>
+    /// <code>
+    /// 1. the address MAC verifies                     invalid_address (no notice)
+    /// 2. the user it names exists                     unknown_user (no notice)
+    /// 3. the ticket it names exists                   ticket_not_found
+    /// 4. From equals the user's stored email          sender_mismatch
+    /// 5. the user is staff (agent or admin gate) and
+    ///    may reply on the ticket (department and
+    ///    account scoping; reply.create, or
+    ///    reply.create_internal for a note, while
+    ///    roles and permissions are on)                no_access
+    /// 6. From's domain is allowed, when a list is set domain_not_allowed
+    /// 7. sender authentication passes, when required  not_authenticated, or
+    ///    (header results with no trusted
+    ///    authserv-id configured)                      authentication_not_configured
+    /// 8. text is left after cutting quoted history    empty_body
+    /// </code>
+    /// <para>A first line of exactly <c>#note</c> makes it an internal note.</para>
+    /// </summary>
+    private async Task<ProcessResult> ProcessAgentReplyAsync(
+        InboundMessage message, string address, InboundEmail inboundEmail, CancellationToken ct)
+    {
+        if (message.IsAutoReply())
+        {
+            inboundEmail.Status = "ignored";
+            inboundEmail.ProcessedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            _logger.LogInformation(
+                "[InboundEmailService] Ignored an automatic reply to an agent address (inbound email {InboundId})", inboundEmail.Id);
+            return new ProcessResult { Outcome = ProcessOutcome.Ignored };
+        }
+
+        var verified = MessageIdUtil.VerifyAgentReplyTo(address, InboundSecret);
+        if (verified is null)
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectInvalidAddress, null, null, null, null, ct);
+        }
+
+        var (ticketId, userId) = verified.Value;
+
+        var agent = _users is null ? null : await _users.FindAsync(userId, ct);
+        if (agent is null)
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectUnknownUser, userId, null, null, ticketId, ct);
+        }
+
+        var ticket = ticketId is > 0 and <= int.MaxValue
+            ? await _db.Tickets.FirstOrDefaultAsync(t => t.Id == (int)ticketId, ct)
+            : null;
+        if (ticket is null)
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectTicketNotFound, userId, agent, null, ticketId, ct);
+        }
+
+        var storedEmail = NormalizeEmail(agent.Email);
+        if (storedEmail.Length == 0 || NormalizeEmail(message.FromEmail) != storedEmail)
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectSenderMismatch, userId, agent, ticket, ticketId, ct);
+        }
+
+        var (body, isNote) = AgentReplyBody(message);
+
+        if (!await AgentCanReplyAsync(userId, ticket, isNote, ct))
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectNoAccess, userId, agent, ticket, ticketId, ct);
+        }
+
+        var allowedDomains = await _replySettings.AgentRepliesAllowedDomainsAsync(ct);
+        if (allowedDomains.Count > 0 && !allowedDomains.Contains(message.FromDomain))
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectDomainNotAllowed, userId, agent, ticket, ticketId, ct);
+        }
+
+        if (await _replySettings.AgentRepliesRequireAuthenticationAsync(ct))
+        {
+            var result = SenderAuthentication.Evaluate(
+                message.Authentication, message.FromDomain, await _replySettings.TrustedAuthservIdsAsync(ct));
+            if (result != SenderAuthentication.ResultPass)
+            {
+                var reason = result == SenderAuthentication.ResultNotConfigured
+                    ? RejectAuthenticationNotConfigured
+                    : RejectNotAuthenticated;
+                return await RejectAgentReplyAsync(inboundEmail, reason, userId, agent, ticket, ticketId, ct);
+            }
+        }
+
+        if (QuotedReply.HtmlToText(body).Trim().Length == 0)
+        {
+            return await RejectAgentReplyAsync(inboundEmail, RejectEmptyBody, userId, agent, ticket, ticketId, ct);
+        }
+
+        // Through TicketService, so ReplyCreated fires and the customer is
+        // emailed exactly as for a reply typed in the app. A note fires
+        // InternalNoteAdded instead and emails no customer.
+        var reply = await _tickets.AddReplyAsync(
+            ticket, body, authorId: userId, authorType: "inbound_email", isNote: isNote, ct: ct);
+
+        inboundEmail.TicketId = ticket.Id;
+        inboundEmail.ReplyId = reply.Id;
+        await _db.SaveChangesAsync(ct);
+
+        var pending = await StoreAttachmentsAsync(message, ticket.Id, reply.Id, ct);
+
+        if (!isNote)
+        {
+            await ReopenAfterReplyAsync(ticket, InboundEmailSettings.AgentReply, userId, ct);
+        }
+
+        inboundEmail.Status = "replied";
+        inboundEmail.ProcessedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogInformation(
+            "[InboundEmailService] Agent email reply posted on ticket #{TicketId} (inbound email {InboundId}, internal note: {IsNote})",
+            ticket.Id, inboundEmail.Id, isNote);
+
+        return new ProcessResult
+        {
+            Outcome = ProcessOutcome.RepliedToExisting,
+            TicketId = ticket.Id,
+            ReplyId = reply.Id,
+            IsInternalNote = isNote,
+            PendingAttachmentDownloads = pending,
+        };
+    }
+
+    /// <summary>
+    /// Whether the user passes the agent or admin gate and may reply on the
+    /// ticket: department visibility and account scoping apply, and while roles
+    /// and permissions are on, the reply (or note) permission. Without
+    /// <see cref="TicketAccess"/> nothing can be checked, so the answer is no.
+    /// </summary>
+    private async Task<bool> AgentCanReplyAsync(string userId, Ticket ticket, bool isNote, CancellationToken ct)
+    {
+        if (_access is null)
+        {
+            _logger.LogWarning("[InboundEmailService] No TicketAccess available to check an agent's emailed reply; rejecting it");
+            return false;
+        }
+
+        var principal = await _access.PrincipalAsync(userId);
+        if (!await _access.IsAdminAsync(principal) && !await _access.IsAgentAsync(principal)) return false;
+        if (_access.IsRestricted && !await _access.CanViewAsync(principal, ticket.Id, ct)) return false;
+
+        return _accessControl is null
+            || await _accessControl.AllowsAsync(userId, new[] { isNote ? "reply.create_internal" : "reply.create" }, ct);
+    }
+
+    /// <summary>
+    /// The text to post for an agent's emailed reply, with quoted history cut,
+    /// and whether it is an internal note. Plain text is preferred.
+    /// </summary>
+    private static (string Body, bool IsNote) AgentReplyBody(InboundMessage message)
+    {
+        if (!string.IsNullOrEmpty(message.BodyText))
+        {
+            return ExtractNoteCommand(QuotedReply.StripText(message.BodyText, keepWholeIfEmpty: false));
+        }
+
+        if (!string.IsNullOrEmpty(message.BodyHtml))
+        {
+            return ExtractNoteCommandFromHtml(QuotedReply.StripHtml(message.BodyHtml, keepWholeIfEmpty: false));
+        }
+
+        return (string.Empty, false);
+    }
+
+    /// <summary>A first non-empty line of exactly <c>#note</c> (any case) is removed and marks a note.</summary>
+    internal static (string Body, bool IsNote) ExtractNoteCommand(string text)
+    {
+        var lines = LineBreak.Split(text).ToList();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Trim().Length == 0) continue;
+            if (!string.Equals(lines[i].Trim(), NoteCommand, StringComparison.OrdinalIgnoreCase)) return (text, false);
+
+            lines.RemoveAt(i);
+            return (string.Join("\n", lines).Trim(), true);
+        }
+
+        return (text, false);
+    }
+
+    private static (string Body, bool IsNote) ExtractNoteCommandFromHtml(string html)
+    {
+        var plain = QuotedReply.HtmlToText(HtmlLineBreak.Replace(html, "\n"));
+        var (_, isNote) = ExtractNoteCommand(plain);
+        return isNote ? (HtmlNoteCommand.Replace(html, string.Empty, 1), true) : (html, false);
+    }
+
+    /// <summary>
+    /// Mark an agent's emailed reply rejected, log it, and tell the staff member
+    /// at their stored address (at most three notices an hour), unless the reason
+    /// is one that sends no notice or notices are turned off.
+    /// </summary>
+    private async Task<ProcessResult> RejectAgentReplyAsync(
+        InboundEmail inboundEmail, string reason, string? userId, UserDirectoryEntry? agent, Ticket? ticket, long? ticketId,
+        CancellationToken ct)
+    {
+        inboundEmail.Status = "rejected";
+        if (ticket is not null) inboundEmail.TicketId = ticket.Id;
+        inboundEmail.ProcessedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogWarning(
+            "[InboundEmailService] Agent email reply rejected: {Reason} (inbound email {InboundId}, ticket #{TicketId}, user {UserId})",
+            reason, inboundEmail.Id, ticket?.Id ?? ticketId, userId);
+
+        var result = new ProcessResult { Outcome = ProcessOutcome.Rejected, Reason = reason, TicketId = ticket?.Id };
+
+        if (agent is null || userId is null || SilentRejections.Contains(reason) || _notifications is null
+            || !await _replySettings.AgentRepliesNotifyOnRejectionAsync(ct))
+        {
+            return result;
+        }
+
+        var storedEmail = agent.Email?.Trim();
+        if (string.IsNullOrEmpty(storedEmail)) return result;
+
+        // A loop of rejections (a misconfigured forwarder, say) sends at most a
+        // few notices an hour per person.
+        if (!_noticeLimiter.TryAcquire(userId))
+        {
+            _logger.LogInformation(
+                "[InboundEmailService] Agent email reply rejection notice rate-limited (inbound email {InboundId}, user {UserId})",
+                inboundEmail.Id, userId);
+            return result;
+        }
+
+        try
+        {
+            await _notifications.SendAgentReplyRejectedNotificationAsync(
+                new AgentReplyRejection(userId, storedEmail, ticket?.Reference ?? $"#{ticketId}", reason), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "[InboundEmailService] Sending the agent email reply rejection notice failed");
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Reopen a resolved or closed ticket after an emailed reply, as
+    /// reopen_on_requester_reply / reopen_on_agent_reply say: always (resolved or
+    /// closed), resolved_only, or never.
+    /// </summary>
+    private async Task ReopenAfterReplyAsync(Ticket ticket, string kind, string? causerId, CancellationToken ct)
+    {
+        var reopen = await _replySettings.ReopenOnReplyAsync(kind, ct) switch
+        {
+            InboundEmailSettings.ReopenAlways => ticket.Status is TicketStatus.Resolved or TicketStatus.Closed,
+            InboundEmailSettings.ReopenResolvedOnly => ticket.Status is TicketStatus.Resolved,
+            _ => false,
+        };
+
+        if (reopen)
+        {
+            await _tickets.ChangeStatusAsync(ticket, TicketStatus.Reopened, causerId, ct);
+        }
+    }
+
+    /// <summary>
+    /// A requester's emailed reply, with quoted history cut when
+    /// strip_quoted_requester_replies is on (kept whole if nothing is left above
+    /// the cut). Off by default: the body is saved as it came.
+    /// </summary>
+    private async Task<string> RequesterReplyBodyAsync(InboundMessage message, CancellationToken ct)
+    {
+        if (!await _replySettings.StripQuotedRequesterRepliesAsync(ct)) return message.Body;
+
+        if (message.BodyText is not null) return QuotedReply.StripText(message.BodyText);
+        if (message.BodyHtml is not null) return QuotedReply.StripHtml(message.BodyHtml);
+        return message.Body;
+    }
 
     private sealed record ReplyAuthor(string? AuthorId);
 
@@ -337,6 +697,12 @@ public enum ProcessOutcome
     RepliedToExisting,
     CreatedNew,
     Skipped,
+
+    /// <summary>An agent's emailed reply that failed a check; see <see cref="ProcessResult.Reason"/>.</summary>
+    Rejected,
+
+    /// <summary>An automatic reply (out of office) to an agent address: not acted on.</summary>
+    Ignored,
 }
 
 public class ProcessResult
@@ -344,6 +710,12 @@ public class ProcessResult
     public ProcessOutcome Outcome { get; init; }
     public int? TicketId { get; init; }
     public int? ReplyId { get; init; }
+
+    /// <summary>For <see cref="ProcessOutcome.Rejected"/>: the reason code (<c>InboundEmailService.Reject*</c>).</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>An agent's emailed reply that started with <c>#note</c> and was saved as an internal note.</summary>
+    public bool IsInternalNote { get; init; }
 
     /// <summary>
     /// Provider-hosted attachments the host app should download

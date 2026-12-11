@@ -35,6 +35,7 @@ public class PostmarkInboundParser : IInboundEmailParser
                       ?? string.Empty;
 
         var headers = ExtractHeaders(root);
+        var authentication = SenderAuthentication.FromOrderedHeaders(OrderedHeaders(root));
 
         var message = new InboundMessage
         {
@@ -49,6 +50,7 @@ public class PostmarkInboundParser : IInboundEmailParser
             References = headers.GetValueOrDefault("References"),
             Headers = headers,
             Attachments = ExtractAttachments(root),
+            Authentication = authentication,
         };
 
         return Task.FromResult(message);
@@ -87,10 +89,28 @@ public class PostmarkInboundParser : IInboundEmailParser
             var value = TryGetString(entry, "Value");
             if (!string.IsNullOrEmpty(name) && value is not null)
             {
-                headers[name] = value;
+                InboundHeaders.Add(headers, name, value);
             }
         }
         return headers;
+    }
+
+    /// <summary>
+    /// Postmark's <c>Headers</c> array lists the message's headers top first.
+    /// Only the first Authentication-Results is read for sender authentication:
+    /// it is the one the receiving server added, and later ones arrived with the
+    /// message. Postmark may add none of its own; see docs/agent-email-replies.md.
+    /// </summary>
+    private static IEnumerable<(string Name, string Value)> OrderedHeaders(JsonElement root)
+    {
+        if (!root.TryGetProperty("Headers", out var list) || list.ValueKind != JsonValueKind.Array) yield break;
+        foreach (var entry in list.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            var name = TryGetString(entry, "Name");
+            var value = TryGetString(entry, "Value");
+            if (name is not null && value is not null) yield return (name, value);
+        }
     }
 
     private static List<InboundAttachment> ExtractAttachments(JsonElement root)

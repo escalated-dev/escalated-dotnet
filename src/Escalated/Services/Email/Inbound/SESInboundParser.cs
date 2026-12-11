@@ -104,6 +104,14 @@ public class SESInboundParser : IInboundEmailParser
 
         var (bodyText, bodyHtml) = ExtractBody(notification);
 
+        // SES signs the SNS notification, so its receipt verdicts are trusted;
+        // an Authentication-Results header inside the message is not read.
+        var receipt = notification.TryGetProperty("receipt", out var receiptEl) ? receiptEl : default;
+        var authentication = SenderAuthentication.FromSesReceipt(
+            receipt,
+            mail.ValueKind == JsonValueKind.Object ? TryGetString(mail, "source") : null,
+            HeaderValues(mail, "DKIM-Signature"));
+
         return Task.FromResult(new InboundMessage
         {
             FromEmail = fromEmail,
@@ -116,6 +124,7 @@ public class SESInboundParser : IInboundEmailParser
             InReplyTo = inReplyTo,
             References = references,
             Headers = headers,
+            Authentication = authentication,
         });
     }
 
@@ -183,10 +192,31 @@ public class SESInboundParser : IInboundEmailParser
             var value = TryGetString(entry, "value");
             if (!string.IsNullOrEmpty(name) && value is not null)
             {
-                map[name] = value;
+                InboundHeaders.Add(map, name, value);
             }
         }
         return map;
+    }
+
+    /// <summary>Every value of one header in <c>mail.headers</c>, in order.</summary>
+    private static List<string> HeaderValues(JsonElement mail, string headerName)
+    {
+        var values = new List<string>();
+        if (mail.ValueKind != JsonValueKind.Object
+            || !mail.TryGetProperty("headers", out var arr)
+            || arr.ValueKind != JsonValueKind.Array)
+        {
+            return values;
+        }
+        foreach (var entry in arr.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            if (string.Equals(TryGetString(entry, "name"), headerName, StringComparison.OrdinalIgnoreCase))
+            {
+                values.Add(TryGetString(entry, "value") ?? string.Empty);
+            }
+        }
+        return values;
     }
 
     /// <summary>
