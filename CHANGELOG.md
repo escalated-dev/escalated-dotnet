@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI assist for agents**, off by default (docs/ai-assist.md). Agents can draft a reply, summarize a ticket and rewrite composer text with an AI provider an admin connects under Admin, Settings, AI assist (`Escalated/Admin/Settings/AiAssist`): any OpenAI-compatible server (OpenAI, Azure OpenAI, OpenRouter, Gemini, Mistral, Groq, Ollama, LM Studio and others) or Anthropic. Nothing is sent to a customer by AI assist; the agent edits and sends. New routes `POST support/agent/tickets/{reference}/ai/suggest-reply`, `.../ai/summarize` and `POST support/agent/ai/rewrite` answer 404 while it is off, and `Escalated/Agent/TicketShow` gets an `ai` prop (null while off). Settings use escalated-laravel's `ai_*` keys in the settings table, with `Escalated:Ai` (`ESCALATED_AI_ENABLED`, `ESCALATED_AI_TIMEOUT`) as the fallback. API keys and logged prompts are sealed with ASP.NET Data Protection; keys never reach the browser and a saved key is never sent to another server unless typed again. Provider calls go through the named `HttpClient` `EscalatedAi` (no redirects, 10 second connect timeout).
 - Migration `AiAssist` for SQLite, PostgreSQL and SQL Server: new tables `escalated_ai_connections` and `escalated_ai_requests` (no foreign keys). Additive only.
 
+### Fixed
+- **Internal notes are no longer emailed to people who can't see them.** An @-mention in an internal note now notifies only agents and admins (under the `escalated-agent` / `escalated-admin` policies) who can see the ticket. Before, under the default visibility (`all`), any user directory match was notified, so a requester or other non-staff user named in a note got the note's text by email, a `Mention` row and an in-app notification. Hosts that replaced the staff policies with claim-based ones should set `EscalatedOptions.TicketAccessUserResolver` so Escalated can check a mentioned user's claims; without it those users are not notified. Public replies are unchanged (they never process mentions).
+
+### Security
+- **Dependencies:** System.Security.Cryptography.Xml 10.0.16, which brings Microsoft.Bcl.Cryptography 10.0.16 for advisory GHSA-jhxf-6qff-p2jg (CVE-2026-128145, high). 10.0.15 failed the NuGet audit. No host changes needed.
+
 ## [0.2.15] - 2026-11-25
 
 ### Added
