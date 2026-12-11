@@ -7860,6 +7860,302 @@
       ]
     },
     {
+      "pattern": "support/admin/settings/ai",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.Index",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.Update",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai/connections",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.StoreConnection",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai/connections/{id:int}",
+      "methods": [
+        "DELETE"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.DestroyConnection",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpDeleteAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai/connections/{id:int}",
+      "methods": [
+        "PUT"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.UpdateConnection",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPutAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai/models",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.Models",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai/test",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.Test",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/admin/settings/ai/usage",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AdminAiAssistSettingsController.Usage",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-admin;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
       "pattern": "support/admin/settings/csat",
       "methods": [
         "GET"
@@ -12604,6 +12900,43 @@
       ]
     },
     {
+      "pattern": "support/agent/ai/rewrite",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AgentAiAssistController.Rewrite",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-agent;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
       "pattern": "support/agent/chat/active",
       "methods": [
         "GET"
@@ -13857,6 +14190,80 @@
       ],
       "name": null,
       "action": "Escalated.Controllers.Ui.AgentPageController.CustomAction",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-agent;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/agent/tickets/{reference:regex(^\\D.*-\\d+$)}/ai/suggest-reply",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AgentAiAssistController.SuggestReply",
+      "order": 0,
+      "authorize": [
+        "policy=escalated-agent;roles=;schemes="
+      ],
+      "allow_anonymous": false,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Ui.EscalatedPageAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AuthorizeAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/agent/tickets/{reference:regex(^\\D.*-\\d+$)}/ai/summarize",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Ui.AgentAiAssistController.Summarize",
       "order": 0,
       "authorize": [
         "policy=escalated-agent;roles=;schemes="
@@ -17314,6 +17721,14 @@
     "escalated.admin.saved-views.store": "/support/admin/saved-views",
     "escalated.admin.saved-views.update": "/support/admin/saved-views/{savedView}",
     "escalated.admin.settings": "/support/admin/settings",
+    "escalated.admin.settings.ai": "/support/admin/settings/ai",
+    "escalated.admin.settings.ai.connections.destroy": "/support/admin/settings/ai/connections/{connection}",
+    "escalated.admin.settings.ai.connections.store": "/support/admin/settings/ai/connections",
+    "escalated.admin.settings.ai.connections.update": "/support/admin/settings/ai/connections/{connection}",
+    "escalated.admin.settings.ai.models": "/support/admin/settings/ai/models",
+    "escalated.admin.settings.ai.test": "/support/admin/settings/ai/test",
+    "escalated.admin.settings.ai.update": "/support/admin/settings/ai",
+    "escalated.admin.settings.ai.usage": "/support/admin/settings/ai/usage",
     "escalated.admin.settings.csat": "/support/admin/settings/csat",
     "escalated.admin.settings.csat.update": "/support/admin/settings/csat",
     "escalated.admin.settings.data-retention": "/support/admin/settings/data-retention",
@@ -17390,12 +17805,15 @@
     "escalated.admin.workflows.store": "/support/admin/workflows",
     "escalated.admin.workflows.toggle": "/support/admin/workflows/{workflow}/toggle",
     "escalated.admin.workflows.update": "/support/admin/workflows/{workflow}",
+    "escalated.agent.ai.rewrite": "/support/agent/ai/rewrite",
     "escalated.agent.dashboard": "/support/agent",
     "escalated.agent.kb.search": "/support/agent/kb/search",
     "escalated.agent.notifications.index": "/support/agent/notifications",
     "escalated.agent.notifications.read": "/support/agent/notifications/{id}/read",
     "escalated.agent.notifications.read-all": "/support/agent/notifications/read-all",
     "escalated.agent.status": "/support/agent/status",
+    "escalated.agent.tickets.ai.suggest-reply": "/support/agent/tickets/{ticket}/ai/suggest-reply",
+    "escalated.agent.tickets.ai.summarize": "/support/agent/tickets/{ticket}/ai/summarize",
     "escalated.agent.tickets.assign": "/support/agent/tickets/{ticket}/assign",
     "escalated.agent.tickets.bulk": "/support/agent/tickets/bulk",
     "escalated.agent.tickets.custom-action": "/support/agent/tickets/{ticket}/actions/{action}",

@@ -315,6 +315,18 @@ public static class EscalatedModelConfiguration
             e.HasIndex(a => a.TokenHash).IsUnique();
         });
 
+        modelBuilder.Entity<AiConnection>(e =>
+        {
+            e.ToTable($"{prefix}ai_connections");
+        });
+
+        // No foreign keys: a request row outlives its ticket and connection.
+        modelBuilder.Entity<AiRequest>(e =>
+        {
+            e.ToTable($"{prefix}ai_requests");
+            e.HasIndex(r => r.CreatedAt);
+        });
+
         modelBuilder.Entity<Webhook>(e =>
         {
             e.ToTable($"{prefix}webhooks");

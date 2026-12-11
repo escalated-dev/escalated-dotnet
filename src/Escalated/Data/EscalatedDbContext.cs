@@ -151,6 +151,8 @@ public class EscalatedDbContext : DbContext
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<RoleUser> RoleUsers => Set<RoleUser>();
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
+    public DbSet<AiConnection> AiConnections => Set<AiConnection>();
+    public DbSet<AiRequest> AiRequests => Set<AiRequest>();
     public DbSet<Webhook> Webhooks => Set<Webhook>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
