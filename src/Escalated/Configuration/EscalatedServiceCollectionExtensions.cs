@@ -73,6 +73,17 @@ public static class EscalatedServiceCollectionExtensions
             .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlGuard.CreateHandler());
         services.AddHttpClient<AttachmentDownloader>()
             .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlGuard.CreateHandler());
+
+        // AI assist calls the provider an admin connected. Unlike webhooks, local and
+        // private addresses are allowed (a self-hosted model on localhost is a normal
+        // setup, and only admins add connections), but redirects are never followed and
+        // a connection gets 10 seconds. The per-request timeout is Escalated:Ai:TimeoutSeconds.
+        services.AddHttpClient(Escalated.Services.Ai.HttpAiDriver.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+            });
         services.TryAddSingleton(sp => new AttachmentDownloaderOptions
         {
             MaxBytes = (long)sp.GetRequiredService<IOptions<EscalatedOptions>>().Value.Attachments.MaxSizeKb * 1024,
@@ -130,6 +141,11 @@ public static class EscalatedServiceCollectionExtensions
         services.AddScoped<WidgetOriginPolicy>();
         services.AddSingleton<IPostConfigureOptions<EscalatedOptions>, WidgetOriginsFromConfiguration>();
         services.AddTransient<IStartupFilter, WidgetCorsStartupFilter>();
+        // The MCP server (docs/mcp.md): its endpoint's own guard, token, owner and rate limit
+        // checks at the front of the pipeline. Answers 404 until an admin turns MCP on.
+        services.AddScoped<Escalated.Mcp.McpSettings>();
+        services.AddScoped<Escalated.Mcp.McpServer>();
+        services.AddTransient<IStartupFilter, Escalated.Mcp.McpStartupFilter>();
         // An Inertia visit to a UI route that ends in an error gets Escalated/Error (only while the UI is on).
         services.AddTransient<IStartupFilter, Escalated.Ui.InertiaErrorPageStartupFilter>();
         services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options => options.Filters.Add(new WidgetGuestFilter()));
@@ -194,6 +210,13 @@ public static class EscalatedServiceCollectionExtensions
         services.AddScopedWithEventBus<TicketService>();
         services.AddScoped<MentionService>();
         services.AddScoped<AgentPanelService>();
+        services.AddScoped<Escalated.Services.Ai.AiSettings>();
+        services.AddScoped<Escalated.Services.Ai.AiTicketContext>();
+        services.AddScoped<Escalated.Services.Ai.AiAssistService>();
+        services.AddScoped<Escalated.Services.Ai.AiDrivers>();
+        services.TryAddSingleton<Escalated.Services.Ai.AiSecrets>();
+        services.TryAddSingleton<Escalated.Services.Ai.AiRateLimiter>();
+        services.TryAddSingleton<Escalated.Services.Ai.AiTemperatureMemory>();
         services.AddScopedWithEventBus<SlaService>();
         services.AddScopedWithEventBus<AssignmentService>();
         services.AddScopedWithEventBus<EscalationService>();

@@ -27,6 +27,9 @@
 | POST | `/support/agent/tickets/{id}/macro` | Apply macro |
 | POST | `/support/agent/tickets/bulk` | Bulk actions |
 | GET | `/support/agent/tickets/dashboard` | Agent workload |
+| POST | `/support/agent/ai-assistants/tokens` | Make an MCP token (MCP on only, see [mcp.md](mcp.md)) |
+| DELETE | `/support/agent/ai-assistants/tokens/{id}` | Revoke one of your MCP tokens |
+| POST | `/support/api/v1/mcp` | MCP endpoint for AI assistants (bearer token, MCP on only) |
 
 ### Admin
 

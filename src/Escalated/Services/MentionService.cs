@@ -117,9 +117,9 @@ public class MentionService
 
         foreach (var userId in userIds)
         {
-            if (_access is not null && !await _access.AgentCanViewAsync(userId, ticket.Id, ct)) continue;
             // Never notify the author about their own mention.
             if (reply.AuthorId != null && userId == reply.AuthorId) continue;
+            if (!await StaffCanViewAsync(userId, ticket, ct)) continue;
 
             var already = await _db.Mentions
                 .AnyAsync(m => m.ReplyId == reply.Id && m.UserId == userId, ct);
@@ -134,7 +134,7 @@ public class MentionService
             });
             await _db.SaveChangesAsync(ct);
 
-            if (_notifications is not null && (_access is null || await _access.AgentCanViewAsync(userId, ticket.Id, ct)))
+            if (_notifications is not null)
             {
                 await _notifications.SendMentionNotificationAsync(reply, ticket, userId, ct);
             }
@@ -150,6 +150,26 @@ public class MentionService
                 }, reply.AuthorId, ct);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="userId"/> may be told about a note on
+    /// <paramref name="ticket"/>: they must be an agent or admin under the
+    /// host's staff policies, and able to see the ticket. The mention email
+    /// quotes the note, so a requester or any other directory user whose name
+    /// matches a handle gets nothing. <see cref="TicketAccess.AgentCanViewAsync"/>
+    /// alone is not enough: under the default visibility ("all") it is true for
+    /// everyone. Without a <see cref="TicketAccess"/> nobody can be checked, so
+    /// nobody is notified.
+    /// </summary>
+    private async Task<bool> StaffCanViewAsync(string userId, Ticket ticket, CancellationToken ct)
+    {
+        if (_access is null) return false;
+
+        var user = await _access.PrincipalAsync(userId);
+        if (!await _access.IsAdminAsync(user) && !await _access.IsAgentAsync(user)) return false;
+
+        return await _access.AgentCanViewAsync(userId, ticket.Id, ct);
     }
 
     private bool MatchesHandle(UserDirectoryEntry entry, string handle)

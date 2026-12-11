@@ -63,9 +63,15 @@ public static class UiRoutes
         // The agent panel's data (ADR 2026-11-05-agent-panel-data).
         ["escalated.agent.status"] = "{prefix}/agent/status",
         ["escalated.agent.kb.search"] = "{prefix}/agent/kb/search",
+        ["escalated.agent.tickets.ai.suggest-reply"] = "{prefix}/agent/tickets/{ticket}/ai/suggest-reply",
+        ["escalated.agent.tickets.ai.summarize"] = "{prefix}/agent/tickets/{ticket}/ai/summarize",
+        ["escalated.agent.ai.rewrite"] = "{prefix}/agent/ai/rewrite",
         ["escalated.agent.notifications.index"] = "{prefix}/agent/notifications",
         ["escalated.agent.notifications.read"] = "{prefix}/agent/notifications/{id}/read",
         ["escalated.agent.notifications.read-all"] = "{prefix}/agent/notifications/read-all",
+        ["escalated.agent.mcp.index"] = "{prefix}/agent/ai-assistants",
+        ["escalated.agent.mcp.tokens.store"] = "{prefix}/agent/ai-assistants/tokens",
+        ["escalated.agent.mcp.tokens.destroy"] = "{prefix}/agent/ai-assistants/tokens/{token}",
 
         // Admin tickets
         ["escalated.admin.tickets.index"] = "{prefix}/admin/tickets",
@@ -99,6 +105,14 @@ public static class UiRoutes
         // Admin
         ["escalated.admin.settings"] = "{prefix}/admin/settings",
         ["escalated.admin.settings.update"] = "{prefix}/admin/settings",
+        ["escalated.admin.settings.ai"] = "{prefix}/admin/settings/ai",
+        ["escalated.admin.settings.ai.update"] = "{prefix}/admin/settings/ai",
+        ["escalated.admin.settings.ai.usage"] = "{prefix}/admin/settings/ai/usage",
+        ["escalated.admin.settings.ai.test"] = "{prefix}/admin/settings/ai/test",
+        ["escalated.admin.settings.ai.models"] = "{prefix}/admin/settings/ai/models",
+        ["escalated.admin.settings.ai.connections.store"] = "{prefix}/admin/settings/ai/connections",
+        ["escalated.admin.settings.ai.connections.update"] = "{prefix}/admin/settings/ai/connections/{connection}",
+        ["escalated.admin.settings.ai.connections.destroy"] = "{prefix}/admin/settings/ai/connections/{connection}",
         ["escalated.admin.settings.csat"] = "{prefix}/admin/settings/csat",
         ["escalated.admin.settings.csat.update"] = "{prefix}/admin/settings/csat",
         ["escalated.admin.settings.data-retention"] = "{prefix}/admin/settings/data-retention",
@@ -110,6 +124,8 @@ public static class UiRoutes
         ["escalated.admin.settings.email.update"] = "{prefix}/admin/settings/email",
         ["escalated.admin.settings.public-tickets"] = "{prefix}/admin/settings/public-tickets",
         ["escalated.admin.settings.public-tickets.update"] = "{prefix}/admin/settings/public-tickets",
+        ["escalated.admin.settings.mcp"] = "{prefix}/admin/settings/mcp",
+        ["escalated.admin.settings.mcp.update"] = "{prefix}/admin/settings/mcp",
         // Two-factor enrolment and the challenge (ADR 2026-10-29-configurable-access-features).
         ["escalated.admin.two-factor.index"] = "{prefix}/admin/settings/two-factor",
         ["escalated.admin.two-factor.setup"] = "{prefix}/admin/settings/two-factor/setup",
