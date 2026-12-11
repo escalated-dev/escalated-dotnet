@@ -43,6 +43,11 @@ public static partial class RoutePermissions
             E("GET", G + "/notifications"),
             E("POST", G + "/notifications/read-all"),
             E("POST", G + "/notifications/*/read"),
+            // The agent's own MCP tokens (docs/mcp.md): the agent gate is enough. The MCP endpoint's
+            // tools check their own permissions, call by call.
+            E("*", G + "/ai-assistants"),
+            E("*", G + "/ai-assistants/**"),
+            E("*", "/P/api/v1/mcp"),
             E("POST", T + "/macro", "macro.view", Edit),
             E("POST", T + "/reply", "reply.create"), // internal: reply.create_internal
             E("POST", T + "/note", "reply.create_internal"),

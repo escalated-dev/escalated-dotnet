@@ -104,6 +104,14 @@ public sealed class EscalatedUiSharedProps : IEscalatedUiSharedProps
             }
         }
 
+        // The agent's "Connect an AI assistant" page, while the MCP server is on (docs/mcp.md).
+        if (userId is not null && (isAgent || isAdmin)
+            && context.RequestServices.GetService(typeof(Mcp.McpSettings)) is Mcp.McpSettings mcp
+            && await mcp.EnabledAsync(ct))
+        {
+            escalated["mcp_connect_url"] = Mcp.McpSettings.Absolute(context.Request, Mcp.McpSettings.ConnectPath(_options));
+        }
+
         // Embedding the admin in the host's admin panel (ADR 2026-11-05-embeddable-admin). Neither
         // key exists while it is off.
         if (EscalatedEmbed.Enabled(_options))

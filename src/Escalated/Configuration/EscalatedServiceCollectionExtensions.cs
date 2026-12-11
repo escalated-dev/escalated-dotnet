@@ -141,6 +141,11 @@ public static class EscalatedServiceCollectionExtensions
         services.AddScoped<WidgetOriginPolicy>();
         services.AddSingleton<IPostConfigureOptions<EscalatedOptions>, WidgetOriginsFromConfiguration>();
         services.AddTransient<IStartupFilter, WidgetCorsStartupFilter>();
+        // The MCP server (docs/mcp.md): its endpoint's own guard, token, owner and rate limit
+        // checks at the front of the pipeline. Answers 404 until an admin turns MCP on.
+        services.AddScoped<Escalated.Mcp.McpSettings>();
+        services.AddScoped<Escalated.Mcp.McpServer>();
+        services.AddTransient<IStartupFilter, Escalated.Mcp.McpStartupFilter>();
         // An Inertia visit to a UI route that ends in an error gets Escalated/Error (only while the UI is on).
         services.AddTransient<IStartupFilter, Escalated.Ui.InertiaErrorPageStartupFilter>();
         services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options => options.Filters.Add(new WidgetGuestFilter()));

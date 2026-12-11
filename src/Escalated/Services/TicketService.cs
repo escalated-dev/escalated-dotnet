@@ -163,8 +163,17 @@ public class TicketService
         return ticket;
     }
 
-    public async Task<Reply> AddReplyAsync(Ticket ticket, string body, string? authorId = null,
-        string? authorType = null, bool isNote = false, CancellationToken ct = default)
+    public Task<Reply> AddReplyAsync(Ticket ticket, string body, string? authorId = null,
+        string? authorType = null, bool isNote = false, CancellationToken ct = default) =>
+        AddReplyAsync(ticket, body, authorId, authorType, isNote, null, ct);
+
+    /// <summary>
+    /// Adds a reply or internal note carrying <paramref name="metadata"/> (a JSON object, such as
+    /// <c>{"source":"mcp"}</c> for one an AI assistant wrote), set before the reply is saved so the
+    /// <see cref="ReplyCreatedEvent"/> and <see cref="InternalNoteAddedEvent"/> listeners see it.
+    /// </summary>
+    public async Task<Reply> AddReplyAsync(Ticket ticket, string body, string? authorId, string? authorType,
+        bool isNote, string? metadata, CancellationToken ct = default)
     {
         await _db.AssertTicketAccessAsync(ticket.Id, ct);
         var reply = new Reply
@@ -175,6 +184,7 @@ public class TicketService
             AuthorType = authorType,
             IsInternalNote = isNote,
             Type = isNote ? "note" : "reply",
+            Metadata = metadata,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
         };
