@@ -114,4 +114,18 @@ public class ServiceRegistrationTests
         // A host that adds SESInboundParser gets it; without it, SES verdicts never count.
         Assert.NotNull(provider.GetService<Escalated.Services.Email.Inbound.SnsSignatureVerifier>());
     }
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
+    public void SnsCertificateFetchesDoNotFollowRedirects(string registration)
+    {
+        using var provider = Build(registration);
+
+        HttpMessageHandler handler = provider.GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler(Escalated.Services.Email.Inbound.SnsSignatureVerifier.HttpClientName);
+        while (handler is DelegatingHandler delegating) handler = delegating.InnerHandler!;
+
+        var sockets = Assert.IsType<SocketsHttpHandler>(handler);
+        Assert.False(sockets.AllowAutoRedirect);
+    }
 }

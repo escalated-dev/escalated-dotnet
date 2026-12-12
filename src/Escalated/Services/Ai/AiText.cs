@@ -34,8 +34,9 @@ public static class AiText
 
     /// <summary>
     /// Defuses <c>&lt;ticket&gt;</c> and <c>&lt;draft&gt;</c> tags inside data, so
-    /// text written by a customer cannot close the block it is quoted in.
+    /// text written by a customer cannot close the block it is quoted in. Space is
+    /// allowed on either side of the slash (<c>&lt; /ticket&gt;</c>).
     /// </summary>
     public static string Fence(string text) =>
-        Regex.Replace(text, @"<(/?)\s*(ticket|draft)\b", "[$1$2", RegexOptions.IgnoreCase);
+        Regex.Replace(text, @"<\s*(/?)\s*(ticket|draft)\b", "[$1$2", RegexOptions.IgnoreCase);
 }
