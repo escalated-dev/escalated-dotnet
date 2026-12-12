@@ -104,4 +104,14 @@ public class ServiceRegistrationTests
         // internal notes are then dropped without an error.
         Assert.NotNull(scope.ServiceProvider.GetService<MentionService>());
     }
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
+    public void SnsSignatureVerifierIsRegistered(string registration)
+    {
+        using var provider = Build(registration);
+
+        // A host that adds SESInboundParser gets it; without it, SES verdicts never count.
+        Assert.NotNull(provider.GetService<Escalated.Services.Email.Inbound.SnsSignatureVerifier>());
+    }
 }

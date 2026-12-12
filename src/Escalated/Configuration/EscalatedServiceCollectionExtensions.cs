@@ -269,6 +269,18 @@ public static class EscalatedServiceCollectionExtensions
                 sp.GetRequiredService<IOptions<EscalatedOptions>>().Value));
         services.AddScoped<IInboundEmailParser, PostmarkInboundParser>();
         services.AddScoped<IInboundEmailParser, MailgunInboundParser>();
+        // SES (registered by the host) trusts its receipt verdicts only in a message
+        // whose SNS signature checks out. The signing certificate comes only from
+        // https://sns.{region}.amazonaws.com, with no redirects followed.
+        services.AddHttpClient(SnsSignatureVerifier.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+            });
+        services.TryAddSingleton<SnsSignatureVerifier>(sp => new SnsSignatureVerifier(
+            sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<SnsSignatureVerifier>>()));
         services.AddScoped<InboundEmailService>();
         // Agent reply by email: the reply-by-email options (settings, then
         // Escalated:Email) and the per-person cap on rejection notices.

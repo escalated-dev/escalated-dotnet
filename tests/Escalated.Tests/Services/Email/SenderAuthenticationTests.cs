@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Escalated.Services.Email;
 using Escalated.Services.Email.Inbound;
+using Escalated.Tests.Services.Email.Inbound;
 using Xunit;
 
 namespace Escalated.Tests.Services.Email;
@@ -161,7 +162,8 @@ public class SenderAuthenticationTests
             },
         });
 
-        var parsed = await new SESInboundParser().ParseAsync(JsonDocument.Parse(JsonSerializer.Serialize(new { Type = "Notification", Message = message })).RootElement);
+        using var signer = new SnsTestSigner();
+        var parsed = await new SESInboundParser(signer.Verifier()).ParseAsync(signer.Sign(SnsTestSigner.Notification(message)));
 
         Assert.Equal(SenderAuthentication.SourceSes, parsed.Authentication!.Source);
         Assert.Equal(("pass", "fail", "fail"), (parsed.Authentication.Spf, parsed.Authentication.Dkim, parsed.Authentication.Dmarc));
