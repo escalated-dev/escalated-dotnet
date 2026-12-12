@@ -15,23 +15,64 @@ public class SESInboundParserTests
         Assert.Equal("ses", _parser.Name);
     }
 
+    private static Dictionary<string, string> Confirmation(string subscribeUrl = "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=x") => new()
+    {
+        ["Type"] = "SubscriptionConfirmation",
+        ["MessageId"] = "165545c9-2a5c-472c-8df2-7ff2be2b3b1b",
+        ["TopicArn"] = "arn:aws:sns:us-east-1:123:escalated-inbound",
+        ["Message"] = "You have chosen to subscribe to the topic.",
+        ["SubscribeURL"] = subscribeUrl,
+        ["Token"] = "abc",
+        ["Timestamp"] = "2026-12-11T10:00:00.000Z",
+    };
+
     [Fact]
     public async Task Parse_SubscriptionConfirmation_ThrowsWithSubscribeUrl()
     {
-        var envelope = new
-        {
-            Type = "SubscriptionConfirmation",
-            TopicArn = "arn:aws:sns:us-east-1:123:escalated-inbound",
-            SubscribeURL = "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=x",
-            Token = "abc",
-        };
+        using var signer = new SnsTestSigner();
 
         var ex = await Assert.ThrowsAsync<SESSubscriptionConfirmationException>(
-            () => _parser.ParseAsync(envelope));
+            () => new SESInboundParser(signer.Verifier()).ParseAsync(signer.Sign(Confirmation())));
 
         Assert.Equal("arn:aws:sns:us-east-1:123:escalated-inbound", ex.TopicArn);
         Assert.Contains("ConfirmSubscription", ex.SubscribeUrl);
         Assert.Equal("abc", ex.Token);
+    }
+
+    [Fact]
+    public async Task Parse_UnsignedSubscriptionConfirmation_IsNotPassedOnForConfirming()
+    {
+        using var signer = new SnsTestSigner();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new SESInboundParser(signer.Verifier()).ParseAsync(JsonSerializer.SerializeToElement(Confirmation())));
+
+        Assert.IsNotType<SESSubscriptionConfirmationException>(ex);
+    }
+
+    [Theory]
+    [InlineData("https://attacker.test/?Action=ConfirmSubscription")]
+    [InlineData("http://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription")]
+    [InlineData("https://sns.us-east-1.amazonaws.com.attacker.test/?Action=ConfirmSubscription")]
+    [InlineData("https://169.254.169.254/latest/meta-data/")]
+    public async Task Parse_SignedSubscriptionConfirmation_ToAnotherHost_IsNotPassedOnForConfirming(string subscribeUrl)
+    {
+        using var signer = new SnsTestSigner();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new SESInboundParser(signer.Verifier()).ParseAsync(signer.Sign(Confirmation(subscribeUrl))));
+
+        Assert.IsNotType<SESSubscriptionConfirmationException>(ex);
+    }
+
+    [Fact]
+    public async Task Parse_SubscriptionConfirmation_WithoutAVerifier_IsNotPassedOnForConfirming()
+    {
+        using var signer = new SnsTestSigner();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _parser.ParseAsync(signer.Sign(Confirmation())));
+
+        Assert.IsNotType<SESSubscriptionConfirmationException>(ex);
     }
 
     [Fact]

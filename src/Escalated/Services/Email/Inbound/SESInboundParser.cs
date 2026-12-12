@@ -17,7 +17,9 @@ namespace Escalated.Services.Email.Inbound;
 ///     on subscription setup. <see cref="ParseAsync"/> throws
 ///     <see cref="SESSubscriptionConfirmationException"/> carrying
 ///     the <c>SubscribeURL</c> that the host must GET out-of-band
-///     to activate the subscription.</description></item>
+///     to activate the subscription, but only when the SNS signature
+///     verifies and the URL is on <c>sns.{region}.amazonaws.com</c>;
+///     otherwise it throws <see cref="InvalidOperationException"/>.</description></item>
 ///   <item><description><c>Notification</c> — the actual inbound
 ///     delivery. The inner <c>Message</c> is a JSON-encoded SES
 ///     notification with <c>mail.commonHeaders</c> (from/to/subject)
@@ -60,9 +62,22 @@ public class SESInboundParser : IInboundEmailParser
         switch (snsType)
         {
             case "SubscriptionConfirmation":
+                // Passed on for the host to visit only when Amazon signed it and the
+                // URL is an SNS one: otherwise whoever posted it picks the URL.
+                var subscribeUrl = TryGetString(root, "SubscribeURL") ?? string.Empty;
+                if (!SnsSignatureVerifier.IsValidSnsUrl(subscribeUrl))
+                {
+                    throw new InvalidOperationException("SNS subscription confirmation refused: SubscribeURL is not an Amazon SNS URL.");
+                }
+
+                if (_signatures is null || !await _signatures.VerifyAsync(root, ct))
+                {
+                    throw new InvalidOperationException("SNS subscription confirmation refused: the SNS signature could not be verified.");
+                }
+
                 throw new SESSubscriptionConfirmationException(
                     topicArn: TryGetString(root, "TopicArn") ?? string.Empty,
-                    subscribeUrl: TryGetString(root, "SubscribeURL") ?? string.Empty,
+                    subscribeUrl: subscribeUrl,
                     token: TryGetString(root, "Token") ?? string.Empty);
 
             case "Notification":
