@@ -34,9 +34,21 @@ namespace Escalated.Services.Email.Inbound;
 /// </summary>
 public class SESInboundParser : IInboundEmailParser
 {
+    private readonly SnsSignatureVerifier? _signatures;
+
+    /// <param name="signatures">
+    /// Checks the SNS signature. The SES receipt verdicts (SPF, DKIM, DMARC) are
+    /// trusted only in a message whose signature it accepts; without it they are
+    /// never trusted. <c>AddEscalated()</c> registers one.
+    /// </param>
+    public SESInboundParser(SnsSignatureVerifier? signatures = null)
+    {
+        _signatures = signatures;
+    }
+
     public string Name => "ses";
 
-    public Task<InboundMessage> ParseAsync(object rawPayload, CancellationToken ct = default)
+    public async Task<InboundMessage> ParseAsync(object rawPayload, CancellationToken ct = default)
     {
         var root = rawPayload switch
         {
@@ -104,15 +116,21 @@ public class SESInboundParser : IInboundEmailParser
 
         var (bodyText, bodyHtml) = ExtractBody(notification);
 
-        // SES signs the SNS notification, so its receipt verdicts are trusted;
-        // an Authentication-Results header inside the message is not read.
-        var receipt = notification.TryGetProperty("receipt", out var receiptEl) ? receiptEl : default;
-        var authentication = SenderAuthentication.FromSesReceipt(
-            receipt,
-            mail.ValueKind == JsonValueKind.Object ? TryGetString(mail, "source") : null,
-            HeaderValues(mail, "DKIM-Signature"));
+        // The receipt verdicts are trusted only when Amazon's signature on the SNS
+        // message checks out: anyone holding the webhook secret could otherwise
+        // write "dmarcVerdict": "PASS" for any sender. An Authentication-Results
+        // header inside the message is never read.
+        SenderAuthenticationResult? authentication = null;
+        if (_signatures is not null && await _signatures.VerifyAsync(root, ct))
+        {
+            var receipt = notification.TryGetProperty("receipt", out var receiptEl) ? receiptEl : default;
+            authentication = SenderAuthentication.FromSesReceipt(
+                receipt,
+                mail.ValueKind == JsonValueKind.Object ? TryGetString(mail, "source") : null,
+                HeaderValues(mail, "DKIM-Signature"));
+        }
 
-        return Task.FromResult(new InboundMessage
+        return new InboundMessage
         {
             FromEmail = fromEmail,
             FromName = fromName,
@@ -125,7 +143,7 @@ public class SESInboundParser : IInboundEmailParser
             References = references,
             Headers = headers,
             Authentication = authentication,
-        });
+        };
     }
 
     private static string? TryGetString(JsonElement parent, string name)

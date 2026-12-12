@@ -127,8 +127,12 @@ subdomain of it (DMARC's relaxed mode without the public suffix list).
 
 Which results count:
 
-- **SES receipt verdicts** always count. They come in the SNS notification,
-  which AWS signs.
+- **SES receipt verdicts** count when Amazon's signature on the SNS
+  notification checks out (`SnsSignatureVerifier`: signature versions 1 and
+  2, the certificate fetched only from `https://sns.{region}.amazonaws.com`,
+  no redirects). In a notification without a valid signature they are not
+  read, so the reply is rejected as `authentication_not_configured`. Forward
+  the SNS body unchanged if a relay adds the inbound secret header.
 - **An `Authentication-Results` header** (Postmark, Mailgun) counts only
   when its authserv-id, the name at the start of the header, is listed in the
   trusted authserv-ids. Only the first such header on the message is read.
@@ -148,7 +152,8 @@ with the message, so the first one can be one the sender wrote, saying
 | Mailgun | The first `Authentication-Results` in `message-headers`. |
 
 `AddEscalated()` registers the Postmark and Mailgun parsers. For SES, add
-`services.AddScoped<IInboundEmailParser, SESInboundParser>()`.
+`services.AddScoped<IInboundEmailParser, SESInboundParser>()`; it gets the
+`SnsSignatureVerifier` that `AddEscalated()` registers.
 
 ### Setting up sender checks
 
