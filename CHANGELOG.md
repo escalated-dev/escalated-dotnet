@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **SES sender verdicts are checked against Amazon's signature.** `SESInboundParser` now reads the SES receipt verdicts (SPF, DKIM, DMARC) only from an SNS notification whose signature verifies (`SnsSignatureVerifier`, registered by `AddEscalated()`; the signing certificate is fetched only from `https://sns.{region}.amazonaws.com`, with no redirects). Before, whatever posted to the inbound webhook with the inbound secret (a relay in front of SNS, say) could write passing verdicts for any sender, and `RequireAuthentication` on agent email replies then rested on the secret alone. An unsigned SES notification is still processed as before; only its verdicts are ignored.
+- **SNS subscription confirmations are passed on only once verified.** `SESInboundParser` throws `SESSubscriptionConfirmationException` (whose `SubscribeUrl` the host visits) only when the SNS signature verifies and `SubscribeURL` is an `https://sns.{region}.amazonaws.com` URL; anything else is an `InvalidOperationException`, so whoever posts to the webhook cannot choose a URL for the host to fetch. A parser built by hand without an `SnsSignatureVerifier` no longer passes confirmations on; the one `AddEscalated()` wires up does.
 - **Dependencies:** System.Security.Cryptography.Xml 10.0.16, which brings Microsoft.Bcl.Cryptography 10.0.16 for advisory GHSA-jhxf-6qff-p2jg (CVE-2026-128145, high). 10.0.15 failed the NuGet audit. No host changes needed.
 
 ### Upgrading

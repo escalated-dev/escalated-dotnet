@@ -142,8 +142,11 @@ public class McpProtocolTests
         Assert.Equal(HttpStatusCode.Forbidden, (await mcp.RpcAsync(narrow, "ping")).StatusCode);
     }
 
-    [Fact]
-    public async Task KeepsMcpTokensOffTheRestOfTheStaffApi()
+    [Theory]
+    [InlineData("/support/agent/tickets")]
+    [InlineData("/support/attachments/1/download")]
+    [InlineData("/support/api/v1/tickets")]
+    public async Task KeepsMcpTokensOffTheRestOfTheStaffApi(string path)
     {
         var host = await EscalatedTestHost.StartAsync(
             options => options.Mcp.Enabled = true,
@@ -155,7 +158,7 @@ public class McpProtocolTests
         var client = host.ClientFor(Agent);
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
-        var response = await client.GetAsync("/support/agent/tickets");
+        var response = await client.GetAsync(path);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal("This token only works with the MCP endpoint.", (await JsonAsync(response)).GetProperty("message").GetString());

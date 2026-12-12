@@ -47,7 +47,14 @@ public sealed partial class SnsSignatureVerifier
     /// Whether <paramref name="url"/> is an SNS signing certificate URL: https on the
     /// default port, no user info, and a host of the form <c>sns.{region}.amazonaws.com</c>.
     /// </summary>
-    public static bool IsValidCertificateUrl(string? url) =>
+    public static bool IsValidCertificateUrl(string? url) => IsValidSnsUrl(url);
+
+    /// <summary>
+    /// Whether <paramref name="url"/> is on Amazon SNS: https on the default port, no user
+    /// info, and a host of the form <c>sns.{region}.amazonaws.com</c> (or <c>.amazonaws.com.cn</c>).
+    /// Used for the signing certificate and for a subscription's <c>SubscribeURL</c>.
+    /// </summary>
+    public static bool IsValidSnsUrl(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps
         && uri.IsDefaultPort
