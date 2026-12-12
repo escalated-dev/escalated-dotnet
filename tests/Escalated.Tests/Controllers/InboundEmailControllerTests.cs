@@ -104,6 +104,38 @@ public class InboundEmailControllerTests
     }
 
     [Fact]
+    public async Task Inbound_RedeliveredMessageId_IsAcceptedAgainNot500()
+    {
+        // Providers retry a delivery they think failed, with the same Message-ID.
+        // The audit row for each delivery must save, whatever happened to the first.
+        var (controller, db) = CreateController();
+        const string payload = """
+            {
+                "From": "alice@example.com",
+                "To": "support@example.com",
+                "Subject": "Retried",
+                "TextBody": "Same message twice.",
+                "MessageID": "<retry-1@example.com>"
+            }
+            """;
+
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            controller.ControllerContext.HttpContext = new DefaultHttpContext();
+            SetSecret(controller, Secret);
+            SetBody(controller, payload);
+            Assert.IsType<AcceptedResult>(await controller.Inbound("postmark", CancellationToken.None));
+        }
+
+        Assert.Equal(2, await db.InboundEmails.CountAsync());
+        // No unique key on the Message-ID: on a real database a redelivery must not hit a
+        // constraint violation (a 500 the provider would keep retrying).
+        var messageIdIndexes = db.Model.FindEntityType(typeof(InboundEmail))!.GetIndexes()
+            .Where(i => i.Properties.Any(p => p.Name == nameof(InboundEmail.MessageId)));
+        Assert.All(messageIdIndexes, index => Assert.False(index.IsUnique));
+    }
+
+    [Fact]
     public async Task Inbound_MatchedReply_ReturnsRepliedToExisting()
     {
         var (controller, db) = CreateController();
