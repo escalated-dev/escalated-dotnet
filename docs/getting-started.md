@@ -2,6 +2,7 @@
 
 ## Requirements
 
+- `@escalated-dev/escalated` 0.12.14 or later for the shared agent and admin pages
 - .NET 8.0+
 - Entity Framework Core 9.0.x (9.0.21+)
 - SQL Server, SQLite, or PostgreSQL
