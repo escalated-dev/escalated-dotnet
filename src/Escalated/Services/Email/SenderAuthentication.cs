@@ -225,6 +225,10 @@ public static class SenderAuthentication
     /// <param name="trustedAuthservIds">Lower-cased authserv-ids.</param>
     public static string Evaluate(SenderAuthenticationResult? authentication, string fromDomain, IReadOnlyCollection<string>? trustedAuthservIds = null)
     {
+        if (authentication is { Source: SourceSes, Spf: null, Dkim: null, Dmarc: null })
+        {
+            return ResultNotConfigured;
+        }
         if (authentication?.Source != SourceSes)
         {
             if (trustedAuthservIds is null || trustedAuthservIds.Count == 0) return ResultNotConfigured;

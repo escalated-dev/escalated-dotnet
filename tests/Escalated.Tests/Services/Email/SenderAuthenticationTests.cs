@@ -143,6 +143,17 @@ public class SenderAuthenticationTests
     }
 
     [Fact]
+    public async Task ReportsMissingSesVerdictsIndependentlyOfTheHeaderTrustList()
+    {
+        var message = JsonSerializer.Serialize(new { mail = new { source = "dana@example.com" }, receipt = new { } });
+        using var signer = new SnsTestSigner();
+        var parsed = await new SESInboundParser(signer.Verifier()).ParseAsync(signer.Sign(SnsTestSigner.Notification(message)));
+
+        Assert.Equal(SenderAuthentication.ResultNotConfigured,
+            SenderAuthentication.Evaluate(parsed.Authentication, "example.com", ["mx.example.com"]));
+    }
+
+    [Fact]
     public async Task ReadsSesVerdictsFromANotificationAndIgnoresHeadersInsideTheMessage()
     {
         var message = JsonSerializer.Serialize(new

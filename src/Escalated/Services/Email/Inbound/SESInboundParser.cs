@@ -142,7 +142,7 @@ public class SESInboundParser : IInboundEmailParser
             authentication = SenderAuthentication.FromSesReceipt(
                 receipt,
                 mail.ValueKind == JsonValueKind.Object ? TryGetString(mail, "source") : null,
-                HeaderValues(mail, "DKIM-Signature"));
+                HeaderValues(mail, "DKIM-Signature")) ?? new SenderAuthenticationResult { Source = SenderAuthentication.SourceSes };
         }
 
         return new InboundMessage
