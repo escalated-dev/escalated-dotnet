@@ -78,7 +78,11 @@ public static class EscalatedServiceCollectionExtensions
         // private addresses are allowed (a self-hosted model on localhost is a normal
         // setup, and only admins add connections), but redirects are never followed and
         // a connection gets 10 seconds. The per-request timeout is Escalated:Ai:TimeoutSeconds.
-        services.AddHttpClient(Escalated.Services.Ai.HttpAiDriver.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+        services.AddHttpClient(Escalated.Services.Ai.HttpAiDriver.HttpClientName, client =>
+            {
+                client.Timeout = Timeout.InfiniteTimeSpan;
+                client.MaxResponseContentBufferSize = 8 * 1024 * 1024;
+            })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,

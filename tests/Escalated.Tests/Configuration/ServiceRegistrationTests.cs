@@ -117,6 +117,16 @@ public class ServiceRegistrationTests
 
     [Theory]
     [MemberData(nameof(Registrations))]
+    public void ProviderResponsesHaveAnEightMiBBufferLimit(string registration)
+    {
+        using var provider = Build(registration);
+        using var client = provider.GetRequiredService<IHttpClientFactory>()
+            .CreateClient(Escalated.Services.Ai.HttpAiDriver.HttpClientName);
+        Assert.Equal(8 * 1024 * 1024, client.MaxResponseContentBufferSize);
+    }
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
     public void SnsCertificateFetchesDoNotFollowRedirects(string registration)
     {
         using var provider = Build(registration);
