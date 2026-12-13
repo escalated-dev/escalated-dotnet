@@ -158,6 +158,8 @@
 
 ## Quick start
 
+The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
+
 ```bash
 dotnet add package Escalated
 dotnet ef database update --context EscalatedDbContext

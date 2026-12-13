@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-12
+
+AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) are off by default. Enable each separately in the admin settings.
+
+The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later. Apply the `AiAssist` and `McpServer` migrations for the database provider in use (SQLite, PostgreSQL or SQL Server).
+
+SES receipt verdicts and subscription confirmations require verified SNS signatures. When disabling a host user, remove access in the host policies or user resolver. MCP rechecks staff access, and its tokens cannot download attachments. Mentions respect ticket access, and internal notes stay out of follower and requester mail.
+
+.NET keeps its host notification settings. The `notify_agents_by_email` and `notify_requesters_by_email` switches apply to ports exposing them. The workflow `send_notification` email-delivery change applies to Laravel.
+
 ### Added
 - **Agent reply by email** (off by default). With `Escalated:Email:AgentReplies:Enabled` (or `agent_replies_enabled` on the admin Settings page) and an inbound secret set, ticket notifications to staff carry a Reply-To signed for the recipient, `reply+{ticket}.a{user}.{mac}@{Domain}`. A reply to it posts on the ticket as that person, or as an internal note when its first line is `#note`. The From address, ticket access, allowed domains and sender authentication are checked first; sender authentication fails closed (SES verdicts, or an `Authentication-Results` header from a trusted authserv-id). A rejected reply never opens a ticket, the webhook response gives the `reason`, and the person is told why at their stored address, at most three times an hour. See docs/agent-email-replies.md.
 - **Reopen on emailed replies** is now a setting for requesters (`reopen_on_requester_reply`, default `always`, as before) and staff (`reopen_on_agent_reply`, default `never`), with `resolved_only` in between.
