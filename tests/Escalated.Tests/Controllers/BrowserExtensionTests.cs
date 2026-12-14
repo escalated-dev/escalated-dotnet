@@ -10,7 +10,7 @@ using static Escalated.Tests.Mcp.McpTestHost;
 
 namespace Escalated.Tests.Controllers;
 
-public class BrowserExtensionTests
+public partial class BrowserExtensionTests
 {
     private const string Api = "/support/api/v1";
     private const string Connect = "/support/agent/connect-extension";
@@ -38,6 +38,10 @@ public class BrowserExtensionTests
         Assert.Equal(Id, props.GetProperty("extension_id").GetString());
         Assert.Equal(64, props.GetProperty("client_name").GetString()!.Length);
         var cookies = page.Headers.GetValues("Set-Cookie").Select(s => s.Split(';')[0]).ToList();
+        if (client.DefaultRequestHeaders.TryGetValues("Cookie", out var sessionCookies))
+        {
+            cookies.AddRange(sessionCookies);
+        }
         var message = Visit(method, path, Data);
         message.Headers.Add("Cookie", string.Join("; ", cookies));
         message.Headers.Add("X-XSRF-TOKEN", cookies.Single(s => s.StartsWith("XSRF-TOKEN=")).Split('=', 2)[1]);

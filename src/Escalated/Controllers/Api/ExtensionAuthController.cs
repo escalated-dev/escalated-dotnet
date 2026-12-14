@@ -66,11 +66,14 @@ public sealed class ExtensionAuthController(EscalatedDbContext db, TicketAccess 
         if (await Limit(false, ct) is { } limited) return limited;
         var path = "/" + options.Value.RoutePrefix.Trim('/') + "/agent/";
         var enabled = options.Value.Ui.Enabled;
+        var features = new List<string> { "auth.revoke", "tickets.macro", "macros", "canned_responses",
+            "tickets.updated_since", "tickets.open_filter", "tickets.last_customer_reply_at", "tickets.create" };
+        if (enabled) features.Add("auth.exchange");
         var info = new Dictionary<string, object?>
         {
             ["api_version"] = "1.0",
             ["backend"] = "dotnet",
-            ["features"] = enabled ? new[] { "auth.exchange", "auth.revoke" } : new[] { "auth.revoke" },
+            ["features"] = features,
             ["connect_url"] = enabled ? McpSettings.Absolute(Request, path + "connect-extension") : null,
             ["web_url_template"] = McpSettings.Absolute(Request, path + "tickets/{reference}")
         };

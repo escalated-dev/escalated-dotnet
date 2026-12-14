@@ -54,7 +54,7 @@ internal sealed class McpTestHost : IAsyncDisposable
     }
 
     public static async Task<McpTestHost> StartAsync(Action<EscalatedOptions>? configure = null, bool enabled = true,
-        bool rolesPermissions = false, Action<IServiceCollection>? services = null)
+        bool rolesPermissions = false, Action<IServiceCollection>? services = null, string? staffSession = null)
     {
         var host = await EscalatedTestHost.StartAsync(
             options =>
@@ -70,7 +70,7 @@ internal sealed class McpTestHost : IAsyncDisposable
                 collection.AddSingleton<Recorder>();
                 collection.AddSingleton<Escalated.Events.IEscalatedEventDispatcher>(sp => sp.GetRequiredService<Recorder>());
                 services?.Invoke(collection);
-            });
+            }, staffSession: staffSession);
         try
         {
             await host.GrantRoleAsync(Agent, "escalated-agent");
