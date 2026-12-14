@@ -286,6 +286,7 @@ public static class EscalatedServiceCollectionExtensions
             sp.GetRequiredService<IHttpClientFactory>(),
             sp.GetService<Microsoft.Extensions.Logging.ILogger<SnsSignatureVerifier>>()));
         services.AddScoped<InboundEmailService>();
+        services.AddSingleton<ImapPoller>();
         // Agent reply by email: the reply-by-email options (settings, then
         // Escalated:Email) and the per-person cap on rejection notices.
         services.AddScoped(sp => new Escalated.Services.Email.InboundEmailSettings(
