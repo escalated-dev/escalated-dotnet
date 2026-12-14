@@ -21,7 +21,7 @@ namespace Escalated.Tests.Access;
 /// </summary>
 public class RolesPermissionsTests
 {
-    private static async Task<EscalatedTestHost> StartAsync(bool on, bool tokens = false)
+    private static async Task<EscalatedTestHost> StartAsync(bool on, bool tokens = false, Action<AccessOptions>? configure = null)
     {
         var host = await EscalatedTestHost.StartAsync(
             options =>
@@ -29,6 +29,7 @@ public class RolesPermissionsTests
                 options.Ui.Enabled = true;
                 options.EnableNewsletters = true;
                 options.Access.RolesPermissions = on;
+                configure?.Invoke(options.Access);
             },
             null,
             tokens ? app => app.UseWhen(c => c.Request.Headers.Authorization.Count > 0, b => b.UseMiddleware<ApiTokenAuthMiddleware>()) : null);
@@ -176,6 +177,22 @@ public class RolesPermissionsTests
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(editor, "/support/admin/tickets/bulk", new { ticket_ids = ids, action = "delete" }));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(editor, "/support/admin/tickets/bulk", new { ticket_ids = ids, action = "status", value = "closed" }));
         Assert.Equal(HttpStatusCode.SeeOther, await PostAsync(editor, "/support/admin/tickets/bulk", new { ticket_ids = ids, action = "status", value = "in_progress" }));
+    }
+
+    [Fact]
+    public async Task HostStaffPermissions_ApplyToApiTokensWithRolesOff()
+    {
+        await using var host = await StartAsync(false, true, access =>
+            access.StaffPermissions = (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>()));
+        await host.GrantRoleAsync("7", "escalated-agent");
+        await host.SeedAsync(async db =>
+        {
+            db.ApiTokens.Add(new ApiToken { TokenableId = 7, TokenableType = "User", Name = "cli", TokenHash = ApiTokenAuthMiddleware.ComputeSha256("host-token") });
+            await db.SaveChangesAsync();
+        });
+        var client = host.Client;
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "host-token");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/support/agent/tickets/dashboard")).StatusCode);
     }
 
     [Fact]

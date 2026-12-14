@@ -80,7 +80,9 @@ public sealed class EnforceRoutePermissionsFilter : IAsyncResourceFilter
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
         var template = RoutePermissions.Template(context.ActionDescriptor, _options.Value.RoutePrefix);
-        if (!_access.Enforced || template is null || !RoutePermissions.IsStaffRoute(template))
+        var token = context.HttpContext.Items.ContainsKey("EscalatedApiToken");
+        var enforce = token ? _access.TokenPermissionsEnforced : _access.Enforced;
+        if (!enforce || template is null || !RoutePermissions.IsStaffRoute(template))
         {
             await next();
             return;
@@ -99,7 +101,8 @@ public sealed class EnforceRoutePermissionsFilter : IAsyncResourceFilter
             : new Dictionary<string, string?>();
         var required = RoutePermissions.Required(request.Method, template, input);
         var userId = EscalatedUser.ResolveId(context.HttpContext.User, _options.Value);
-        if (required is null || !await _access.AllowsAsync(userId, required, context.HttpContext.RequestAborted))
+        var granted = await _access.TokenPermissionsAsync(userId, context.HttpContext.RequestAborted);
+        if (required is null || granted is null || !required.All(granted.Contains))
         {
             Forbid(context);
             return;
