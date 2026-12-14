@@ -45,6 +45,13 @@ public static partial class RoutePermissions
             E("POST", G + "/notifications/*/read"),
             // The agent's own MCP tokens (docs/mcp.md): the agent gate is enough. The MCP endpoint's
             // tools check their own permissions, call by call.
+            E("*", G + "/connect-extension"),
+            E("*", G + "/connect-extension/**"),
+            E("*", G + "/browser-extensions"),
+            E("*", G + "/browser-extensions/**"),
+            E("GET", "/P/api/v1/meta"),
+            E("POST", "/P/api/v1/auth/exchange"),
+            E("POST", "/P/api/v1/auth/revoke"),
             E("*", G + "/ai-assistants"),
             E("*", G + "/ai-assistants/**"),
             E("*", "/P/api/v1/mcp"),

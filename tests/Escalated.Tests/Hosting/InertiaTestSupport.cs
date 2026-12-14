@@ -59,7 +59,7 @@ internal static class InertiaTestSupport
     });
 
     /// <summary>The page names the component and carries every prop the manifest lists for it.</summary>
-    public static void AssertPage(JsonElement page, string component)
+    public static void AssertPage(JsonElement page, string component, params string[] absent)
     {
         Assert.Equal(component, page.GetProperty("component").GetString());
         var props = page.GetProperty("props");
@@ -68,8 +68,10 @@ internal static class InertiaTestSupport
             $"{component} is not in the page manifest");
         foreach (var name in contract.GetProperty("props").EnumerateArray().Select(p => p.GetString()!))
         {
-            Assert.True(props.TryGetProperty(name, out _), $"{component} is missing the prop '{name}'");
+            if (absent.Contains(name)) Assert.False(props.TryGetProperty(name, out _), $"{component} unexpectedly shows '{name}'");
+            else Assert.True(props.TryGetProperty(name, out _), $"{component} is missing the prop '{name}'");
         }
+        foreach (var name in absent) Assert.Contains(name, contract.GetProperty("props").EnumerateArray().Select(p => p.GetString()));
     }
 
     /// <summary>Asserts the object has every key, and returns it for chaining.</summary>

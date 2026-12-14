@@ -166,6 +166,7 @@ public class AdminUsersController : ControllerBase
                 ["users"] = UiPresenter.Paginator(pageRows, total, safePage, perPage, Request.Path, query),
                 ["filters"] = new Dictionary<string, object?> { ["search"] = term },
                 ["currentUserId"] = this.CurrentUserId(),
+                ["roleToggles"] = true,
                 ["notice"] = null,
                 // Null while the switch is off: the screen then shows no roles column.
                 ["roles"] = roleOptions,

@@ -147,6 +147,7 @@ public static class EscalatedServiceCollectionExtensions
         services.AddTransient<IStartupFilter, WidgetCorsStartupFilter>();
         // The MCP server (docs/mcp.md): its endpoint's own guard, token, owner and rate limit
         // checks at the front of the pipeline. Answers 404 until an admin turns MCP on.
+        services.AddAntiforgery();
         services.AddScoped<Escalated.Mcp.McpSettings>();
         services.AddScoped<Escalated.Mcp.McpServer>();
         services.AddTransient<IStartupFilter, Escalated.Mcp.McpStartupFilter>();

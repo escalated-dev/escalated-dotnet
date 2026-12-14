@@ -181,7 +181,8 @@ public class AdminSettingsSubPagesTests
         const string url = "/support/admin/settings/email";
 
         var page = await PageAsync(client, url);
-        AssertPage(page, "Escalated/Admin/Settings/EmailSettings");
+        // The two optional notification switches must stay hidden until the host can store them.
+        AssertPage(page, "Escalated/Admin/Settings/EmailSettings", "notifyAgentsByEmail", "notifyRequestersByEmail");
         Assert.Empty(page.GetProperty("props").GetProperty("addresses").EnumerateArray());
         Assert.Equal("", page.GetProperty("props").GetProperty("defaultReplyAddress").GetString());
 

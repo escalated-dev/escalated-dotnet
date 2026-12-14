@@ -182,6 +182,8 @@ public partial class AdminPageController
             {
                 ["id"] = token.Id,
                 ["name"] = token.Name,
+                ["kind"] = token.Kind,
+                ["extension_id"] = token.ExtensionId,
                 ["user_name"] = owner?["name"],
                 ["user_email"] = owner?["email"],
                 ["abilities"] = UiPresenter.ParseJson(token.Abilities) ?? Array.Empty<string>(),

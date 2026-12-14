@@ -221,7 +221,7 @@ public sealed class McpServer
     private Task<IReadOnlySet<string>?> GrantedAsync(string userId, CancellationToken ct) =>
         _access.TokenPermissionsAsync(userId, ct);
 
-    private static string Version()
+    internal static string Version()
     {
         var version = typeof(EscalatedDbContext).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?? typeof(EscalatedDbContext).Assembly.GetName().Version?.ToString()
