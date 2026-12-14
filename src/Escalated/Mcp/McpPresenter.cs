@@ -81,7 +81,7 @@ public sealed partial class McpPresenter
         var total = await _db.Replies.CountAsync(r => r.TicketId == ticket.Id, Ct);
 
         var messages = new List<Dictionary<string, object?>>();
-        if (total <= MaxMessages && !string.IsNullOrWhiteSpace(ticket.Description))
+        if (!string.IsNullOrWhiteSpace(ticket.Description))
         {
             messages.Add(new Dictionary<string, object?>
             {
