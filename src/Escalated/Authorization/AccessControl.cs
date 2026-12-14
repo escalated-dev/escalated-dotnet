@@ -24,6 +24,16 @@ public sealed class AccessControl
 
     public bool Enforced => _features.RolesPermissions;
 
+    public bool TokenPermissionsEnforced => Enforced || _features.StaffPermissions is not null;
+
+    public async Task<IReadOnlySet<string>?> TokenPermissionsAsync(string? userId, CancellationToken ct)
+    {
+        if (Enforced) return await PermissionsOfAsync(userId, ct);
+        if (_features.StaffPermissions is not { } resolve) return null;
+        if (string.IsNullOrWhiteSpace(userId)) return new HashSet<string>();
+        return await resolve(userId, ct) ?? new HashSet<string>();
+    }
+
     /// <summary>The permission slugs <paramref name="userId"/>'s roles grant.</summary>
     public async Task<HashSet<string>> PermissionsOfAsync(string? userId, CancellationToken ct = default)
     {

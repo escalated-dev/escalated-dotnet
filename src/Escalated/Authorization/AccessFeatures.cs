@@ -12,6 +12,8 @@ namespace Escalated.Authorization;
 public class AccessOptions
 {
     public bool? RolesPermissions { get; set; }
+    /// <summary>Staff REST and MCP permission slugs for a token owner when built-in roles are off.</summary>
+    public Func<string, CancellationToken, Task<IReadOnlySet<string>>>? StaffPermissions { get; set; }
     public bool? TwoFactor { get; set; }
     public bool? Sso { get; set; }
 }
@@ -37,6 +39,8 @@ public sealed class AccessFeatures
     }
 
     public bool RolesPermissions => Enabled(RolesPermissionsKey);
+    internal Func<string, CancellationToken, Task<IReadOnlySet<string>>>? StaffPermissions =>
+        _options.Value.Access.StaffPermissions;
     public bool TwoFactor => Enabled(TwoFactorKey);
     public bool Sso => Enabled(SsoKey);
 

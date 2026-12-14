@@ -217,9 +217,9 @@ public sealed class McpServer
         return visible;
     }
 
-    /// <summary>The user's permission slugs while roles &amp; permissions is on; null while it is off.</summary>
-    private async Task<IReadOnlySet<string>?> GrantedAsync(string userId, CancellationToken ct) =>
-        _access.Enforced ? await _access.PermissionsOfAsync(userId, ct) : null;
+    /// <summary>The token owner's grants, shared with staff REST.</summary>
+    private Task<IReadOnlySet<string>?> GrantedAsync(string userId, CancellationToken ct) =>
+        _access.TokenPermissionsAsync(userId, ct);
 
     private static string Version()
     {

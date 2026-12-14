@@ -554,6 +554,18 @@ public class McpToolsTests
     }
 
     [Fact]
+    public async Task HostStaffPermissions_ApplyToMcpWithRolesOff()
+    {
+        await using var mcp = await StartAsync(options =>
+            options.Access.StaffPermissions = (_, _) =>
+                Task.FromResult<IReadOnlySet<string>>(new HashSet<string> { "ticket.view", "ticket.edit" }));
+        var ticket = await mcp.TicketAsync(t => t.Status = TicketStatus.Open);
+        var take = await mcp.ToolAsync("update_ticket", new { reference = ticket.Reference, assign_to_me = true });
+        Assert.True(IsError(take));
+        Assert.Contains("ticket.assign", Text(take));
+    }
+
+    [Fact]
     public async Task NeedsTicketCloseToResolve_AndTicketAssignToTakeATicket()
     {
         await using var mcp = await StartAsync(rolesPermissions: true);
