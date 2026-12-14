@@ -159,7 +159,11 @@ public class InboundEmailControllerTests
             SetSecret(controller, Secret);
             SetBody(controller, JsonSerializer.Serialize(new
             {
-                From = sender, To = address, Subject = "Printer", TextBody = "Update", MessageID = id,
+                From = sender,
+                To = address,
+                Subject = "Printer",
+                TextBody = "Update",
+                MessageID = id,
             }));
             var response = Assert.IsType<AcceptedResult>(await controller.Inbound("postmark", CancellationToken.None));
             return JsonSerializer.SerializeToElement(response.Value);
