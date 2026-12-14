@@ -222,6 +222,34 @@ public class McpToolsTests
     }
 
     [Fact]
+    public async Task KeepsTheOpeningMessageBeforeTheLatest100Replies()
+    {
+        await using var mcp = await StartAsync();
+        var ticket = await mcp.TicketAsync(t => t.Description = "Original question");
+        await mcp.Host.SeedAsync(async db =>
+        {
+            var start = DateTime.UtcNow;
+            for (var i = 0; i <= 100; i++)
+            {
+                db.Replies.Add(new Reply { TicketId = ticket.Id, Body = $"Reply {i}", AuthorId = Agent, Type = "reply", CreatedAt = start.AddSeconds(i) });
+            }
+            await db.SaveChangesAsync();
+        });
+
+        var result = await mcp.ToolAsync("get_ticket", new { reference = ticket.Reference });
+        var data = result.GetProperty("structuredContent");
+        var messages = data.GetProperty("messages");
+        Assert.Equal(101, messages.GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, messages[0].GetProperty("id").ValueKind);
+        Assert.Equal("Original question", messages[0].GetProperty("body").GetString());
+        for (var i = 1; i <= 100; i++)
+        {
+            Assert.Equal($"Reply {i}", messages[i].GetProperty("body").GetString());
+        }
+        Assert.Equal(1, data.GetProperty("messages_omitted").GetInt32());
+    }
+
+    [Fact]
     public async Task FindsATicketByIdByALowerCaseReferenceAndWithAHash()
     {
         await using var mcp = await StartAsync();
