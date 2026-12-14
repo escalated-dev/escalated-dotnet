@@ -147,7 +147,8 @@ public class InboundEmailService
         // A reply sent to a staff member's own Reply-To. Handled completely
         // here: it posts on the ticket as that staff member or is rejected,
         // and never opens a ticket.
-        var agentAddress = await AgentReplyAddressAsync(message, ct);
+        // Reserve old agent addresses even after the host turns off replies.
+        var agentAddress = message.RecipientAddresses().FirstOrDefault(MessageIdUtil.IsAgentReplyTo);
         if (agentAddress is not null)
         {
             return await ProcessAgentReplyAsync(message, agentAddress, inboundEmail, ct);
@@ -276,20 +277,6 @@ public class InboundEmailService
         => (email ?? string.Empty).Trim().ToLowerInvariant();
 
     /// <summary>
-    /// The agent Reply-To this message was sent to, if any. Only looked for while
-    /// agent replies are on and an inbound secret is set; otherwise such a message
-    /// takes the path it always did. The shape is enough to claim the message:
-    /// whether the MAC is valid is decided in <see cref="ProcessAgentReplyAsync"/>,
-    /// so a forged address is rejected rather than opening a ticket.
-    /// </summary>
-    private async Task<string?> AgentReplyAddressAsync(InboundMessage message, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(InboundSecret) || !await _replySettings.AgentRepliesEnabledAsync(ct)) return null;
-
-        return message.RecipientAddresses().FirstOrDefault(MessageIdUtil.IsAgentReplyTo);
-    }
-
-    /// <summary>
     /// Post a staff member's emailed reply on the ticket, or reject it. An
     /// automatic reply (out of office) is ignored first, with no notice.
     ///
@@ -327,7 +314,7 @@ public class InboundEmailService
         }
 
         var verified = MessageIdUtil.VerifyAgentReplyTo(address, InboundSecret);
-        if (verified is null)
+        if (verified is null || !await _replySettings.AgentRepliesEnabledAsync(ct))
         {
             return await RejectAgentReplyAsync(inboundEmail, RejectInvalidAddress, null, null, null, null, ct);
         }

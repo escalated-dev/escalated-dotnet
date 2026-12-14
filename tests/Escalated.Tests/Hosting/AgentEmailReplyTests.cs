@@ -576,16 +576,15 @@ public class AgentEmailReplyTests
     }
 
     [Fact]
-    public async Task TakesTodaysPathForAnAgentAddressWhileTheFeatureIsOff()
+    public async Task ReservesAgentAddressesWhileTheFeatureIsOff()
     {
         var (host, _, id) = await StartAsync(o => o.Email.AgentReplies.Enabled = false);
         await using var _h = host;
 
-        var (result, _) = await ProcessAsync(host, AgentEmail(AgentAddress(id)));
+        var processed = await ProcessAsync(host, AgentEmail(AgentAddress(id)));
 
-        // Exactly as before this feature: an unrecognised address opens a ticket.
-        Assert.Equal(ProcessOutcome.CreatedNew, result.Outcome);
-        Assert.Equal(2, await TicketCountAsync(host));
+        await AssertRejectedAsync(host, processed, InboundEmailService.RejectInvalidAddress);
+        Assert.Equal(1, await TicketCountAsync(host));
         Assert.Empty(await host.QueryAsync(db => db.Replies.Where(r => r.TicketId == id).ToListAsync()));
     }
 
