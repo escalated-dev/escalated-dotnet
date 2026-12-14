@@ -38,11 +38,11 @@ public sealed class EscalatedTestHost : IAsyncDisposable
     private readonly WebApplication app;
     private readonly TestDatabase.Lease database;
 
-    private EscalatedTestHost(WebApplication app, TestDatabase.Lease database)
+    private EscalatedTestHost(WebApplication app, TestDatabase.Lease database, bool loopback)
     {
         this.app = app;
         this.database = database;
-        Client = app.GetTestClient();
+        Client = loopback ? new HttpClient { BaseAddress = new Uri(app.Urls.Single()) } : app.GetTestClient();
     }
 
     /// <summary>An anonymous client.</summary>
@@ -58,7 +58,7 @@ public sealed class EscalatedTestHost : IAsyncDisposable
         Action<EscalatedOptions>? configureOptions = null,
         Action<IServiceCollection>? configureServices = null,
         Action<WebApplication>? configureApp = null,
-        string environment = "Testing")
+        string environment = "Testing", string? staffSession = null)
     {
         var database = TestDatabase.LeaseDatabase();
 
@@ -68,7 +68,8 @@ public sealed class EscalatedTestHost : IAsyncDisposable
             // which turns an unhandled exception into a 500 page instead of letting
             // it reach the test.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
-            builder.WebHost.UseTestServer();
+            if (staffSession is null) builder.WebHost.UseTestServer();
+            else builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Logging.ClearProviders();
 
             builder.Services.AddDbContext<EscalatedDbContext>(database.Configure);
@@ -98,13 +99,24 @@ public sealed class EscalatedTestHost : IAsyncDisposable
                 database.CreateTables(scope.ServiceProvider.GetRequiredService<EscalatedDbContext>());
             }
 
+            if (staffSession is not null)
+            {
+                app.Use(async (ctx, next) =>
+                {
+                    ctx.Request.Headers.Remove(TestAuthHandler.UserHeader);
+                    ctx.Request.Headers.Remove(TestAuthHandler.ClaimHeader);
+                    if (ctx.Request.Cookies.TryGetValue("staff_test", out var id) && id == staffSession)
+                        ctx.Request.Headers[TestAuthHandler.UserHeader] = Mcp.McpTestHost.Admin;
+                    await next();
+                });
+            }
             configureApp?.Invoke(app);
             app.UseAuthentication();
             app.UseAuthorization();
             app.MapControllers();
             await app.StartAsync();
 
-            return new EscalatedTestHost(app, database);
+            return new EscalatedTestHost(app, database, staffSession is not null);
         }
         catch
         {

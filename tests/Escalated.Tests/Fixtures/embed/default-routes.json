@@ -15274,6 +15274,43 @@
       ]
     },
     {
+      "pattern": "support/api/v1/agents",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Agents",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
       "pattern": "support/api/v1/auth/exchange",
       "methods": [
         "POST"
@@ -15618,6 +15655,155 @@
         "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
         "Microsoft.AspNetCore.Mvc.RouteAttribute",
         "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/auth/validate",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Validate",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Controllers.Api.StaffController+WithoutBodyAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/canned-responses",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Canned",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/departments",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Departments",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/macros",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Macros",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
         "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
         "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
         "Microsoft.AspNetCore.Routing.RouteNameMetadata"
@@ -16028,6 +16214,339 @@
         "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
         "Microsoft.AspNetCore.Mvc.RouteAttribute",
         "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Index",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Create",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}",
+      "methods": [
+        "DELETE"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Delete",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpDeleteAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}",
+      "methods": [
+        "GET"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Show",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpGetAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}/assign",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Assign",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}/macro",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.ApplyMacro",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}/priority",
+      "methods": [
+        "PATCH"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Priority",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPatchAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}/reply",
+      "methods": [
+        "POST"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Reply",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPostAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
+        "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
+        "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
+        "Microsoft.AspNetCore.Routing.RouteNameMetadata"
+      ]
+    },
+    {
+      "pattern": "support/api/v1/tickets/{reference}/status",
+      "methods": [
+        "PATCH"
+      ],
+      "name": null,
+      "action": "Escalated.Controllers.Api.StaffController.Status",
+      "order": 0,
+      "authorize": [],
+      "allow_anonymous": true,
+      "filters": [
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter#-3000@10",
+        "type:Escalated.Controllers.Api.StaffTokenFilter@20",
+        "service:Escalated.Authorization.StaffUserResolutionFilter#-2500@10",
+        "service:Escalated.Authorization.EnsureAccessFeaturesFilter#-2000@10",
+        "service:Escalated.Authorization.RequireTwoFactorFilter#-1500@10",
+        "service:Escalated.Authorization.EnforceRoutePermissionsFilter#-1000@10",
+        "Escalated.Widget.WidgetGuestFilter@10",
+        "service:Escalated.Authorization.TicketAccessFilter#0@10"
+      ],
+      "metadata": [
+        "Escalated.Configuration.EscalatedPrefixedRouteAttribute",
+        "Escalated.Widget.WidgetGuestFilter",
+        "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute",
+        "Microsoft.AspNetCore.Mvc.ActionConstraints.HttpMethodActionConstraint",
+        "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+        "Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor",
+        "Microsoft.AspNetCore.Mvc.HttpPatchAttribute",
+        "Microsoft.AspNetCore.Mvc.ModelBinding.UnsupportedContentTypeFilter",
+        "Microsoft.AspNetCore.Mvc.RouteAttribute",
+        "Microsoft.AspNetCore.Mvc.ServiceFilterAttribute",
+        "Microsoft.AspNetCore.Mvc.TypeFilterAttribute",
         "Microsoft.AspNetCore.Routing.HttpMethodMetadata",
         "Microsoft.AspNetCore.Routing.RouteEndpointBuilder+RouteDiagnosticsMetadata",
         "Microsoft.AspNetCore.Routing.RouteNameMetadata"
