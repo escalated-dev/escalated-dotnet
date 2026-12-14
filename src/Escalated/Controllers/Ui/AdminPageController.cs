@@ -132,6 +132,7 @@ public partial class AdminPageController : ControllerBase
         {
             settings,
             supported_settings = Supported(),
+            inbound_email_notice = (string?)null,
             // Why the agent reply switches are missing: their addresses are signed
             // with the inbound secret, so without one they could not be issued.
             agent_replies_notice = secretSet

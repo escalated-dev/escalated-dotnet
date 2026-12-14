@@ -34,6 +34,9 @@ public class ApiToken
     [MaxLength(32)]
     public string? Kind { get; set; }
 
+    [MaxLength(32)]
+    public string? ExtensionId { get; set; }
+
     public DateTime? LastUsedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

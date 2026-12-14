@@ -310,6 +310,12 @@ public static class EscalatedModelConfiguration
             e.HasOne(ru => ru.Role).WithMany(r => r.Users).HasForeignKey(ru => ru.RoleId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<ExtensionCode>(e =>
+        {
+            e.ToTable($"{prefix}extension_codes");
+            e.HasIndex(c => c.ExpiresAt);
+        });
+
         modelBuilder.Entity<ApiToken>(e =>
         {
             e.ToTable($"{prefix}api_tokens");

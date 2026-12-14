@@ -19,6 +19,8 @@ public enum GuestThrottleScope
     /// widget, the guest pages and the mobile guest API.
     /// </summary>
     Request,
+    ExtensionExchange,
+    ExtensionApi,
 }
 
 /// <summary>
@@ -34,6 +36,9 @@ public interface IGuestRateLimiter
     /// <see cref="MetadataName.RetryAfter"/>.
     /// </summary>
     ValueTask<RateLimitLease> AcquireAsync(GuestThrottleScope scope, string clientIp, CancellationToken cancellationToken = default);
+
+    /// <summary>Available permits, when supported by the configured store.</summary>
+    long? Remaining(GuestThrottleScope scope, string clientIp) => null;
 }
 
 /// <summary>
@@ -57,6 +62,8 @@ public sealed class MemoryGuestRateLimiter : IGuestRateLimiter, IDisposable
             {
                 PermitLimit = Math.Max(1, k.Scope switch
                 {
+                    GuestThrottleScope.ExtensionExchange => 10,
+                    GuestThrottleScope.ExtensionApi => 60,
                     GuestThrottleScope.Ticket => config.TicketsPerMinute,
                     GuestThrottleScope.Verification => config.VerificationsPerMinute,
                     GuestThrottleScope.Request => config.RequestsPerMinute,
@@ -70,6 +77,9 @@ public sealed class MemoryGuestRateLimiter : IGuestRateLimiter, IDisposable
 
     public ValueTask<RateLimitLease> AcquireAsync(GuestThrottleScope scope, string clientIp, CancellationToken cancellationToken = default) =>
         _limiter.AcquireAsync((scope, clientIp), 1, cancellationToken);
+
+    public long? Remaining(GuestThrottleScope scope, string clientIp) =>
+        _limiter.GetStatistics((scope, clientIp))?.CurrentAvailablePermits;
 
     public void Dispose() => _limiter.Dispose();
 }
