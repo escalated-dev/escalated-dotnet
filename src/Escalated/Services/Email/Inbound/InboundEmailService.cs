@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Escalated.Authorization;
 using Escalated.Data;
@@ -144,6 +146,75 @@ public class InboundEmailService
         InboundEmail inboundEmail,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(message.MessageId))
+            return await RouteAsync(message, inboundEmail, _tickets, ct);
+
+        var identity = message.FromEmail.Trim().ToLowerInvariant() + "\0" + message.MessageId.Trim();
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        var receipts = _db.InboundEmails.AsNoTracking().Where(row => row.DeliveryKey == key);
+        var prior = await receipts.SingleOrDefaultAsync(ct);
+        if (prior is not null)
+            return await ReplayAsync(prior, inboundEmail, ct);
+
+        // Reserve the unique key before routing. Keep both the receipt and all
+        // ticket writes in the same transaction so a failed delivery can retry.
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        inboundEmail.DeliveryKey = key;
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (transaction is not null)
+        {
+            await transaction.RollbackAsync(ct);
+            inboundEmail.DeliveryKey = null;
+            // A competing request might have committed while this one waited.
+            prior = await receipts.SingleOrDefaultAsync(ct);
+            if (prior is null) throw;
+            return await ReplayAsync(prior, inboundEmail, ct);
+        }
+
+        var afterCommit = new List<Func<Task>>();
+        var tickets = transaction is null ? _tickets : _tickets.DeferEvents(afterCommit);
+        var result = await RouteAsync(message, inboundEmail, tickets, ct);
+        inboundEmail.RejectionReason = result.Reason;
+        inboundEmail.InternalNote = result.IsInternalNote;
+        await _db.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        foreach (var dispatch in afterCommit) await dispatch();
+        return result;
+    }
+
+    private async Task<ProcessResult> ReplayAsync(InboundEmail prior, InboundEmail attempt, CancellationToken ct)
+    {
+        attempt.Status = prior.Status;
+        attempt.ProcessedAt = DateTime.UtcNow;
+        attempt.TicketId = prior.TicketId;
+        attempt.ReplyId = prior.ReplyId;
+        attempt.RejectionReason = prior.RejectionReason;
+        attempt.InternalNote = prior.InternalNote;
+        await _db.SaveChangesAsync(ct);
+        return new ProcessResult
+        {
+            Outcome = prior.Status switch
+            {
+                "created" => ProcessOutcome.CreatedNew,
+                "replied" => ProcessOutcome.RepliedToExisting,
+                "rejected" => ProcessOutcome.Rejected,
+                "ignored" => ProcessOutcome.Ignored,
+                _ => ProcessOutcome.Skipped,
+            },
+            TicketId = prior.TicketId,
+            ReplyId = prior.ReplyId,
+            Reason = prior.RejectionReason,
+            IsInternalNote = prior.InternalNote,
+        };
+    }
+
+    private async Task<ProcessResult> RouteAsync(InboundMessage message, InboundEmail inboundEmail,
+        TicketService tickets, CancellationToken ct)
+    {
         // A reply sent to a staff member's own Reply-To. Handled completely
         // here: it posts on the ticket as that staff member or is rejected,
         // and never opens a ticket.
@@ -151,7 +222,7 @@ public class InboundEmailService
         var agentAddress = message.RecipientAddresses().FirstOrDefault(MessageIdUtil.IsAgentReplyTo);
         if (agentAddress is not null)
         {
-            return await ProcessAgentReplyAsync(message, agentAddress, inboundEmail, ct);
+            return await ProcessAgentReplyAsync(message, agentAddress, inboundEmail, tickets, ct);
         }
 
         var ticket = await _router.ResolveTicketAsync(message, ct);
@@ -159,7 +230,7 @@ public class InboundEmailService
 
         if (ticket is not null && author is not null)
         {
-            var reply = await _tickets.AddReplyAsync(
+            var reply = await tickets.AddReplyAsync(
                 ticket,
                 body: await RequesterReplyBodyAsync(message, ct),
                 authorId: author.AuthorId,
@@ -169,7 +240,7 @@ public class InboundEmailService
 
             // reopen_on_requester_reply: by default (always) a resolved or
             // closed ticket is reopened, as before.
-            await ReopenAfterReplyAsync(ticket, InboundEmailSettings.RequesterReply, author.AuthorId, ct);
+            await ReopenAfterReplyAsync(tickets, ticket, InboundEmailSettings.RequesterReply, author.AuthorId, ct);
 
             inboundEmail.TicketId = ticket.Id;
             inboundEmail.ReplyId = reply.Id;
@@ -207,7 +278,7 @@ public class InboundEmailService
             return new ProcessResult { Outcome = ProcessOutcome.Skipped };
         }
 
-        var newTicket = await _tickets.CreateAsync(
+        var newTicket = await tickets.CreateAsync(
             subject: string.IsNullOrWhiteSpace(message.Subject) ? "(no subject)" : message.Subject,
             description: message.Body,
             guestName: message.FromName,
@@ -301,7 +372,7 @@ public class InboundEmailService
     /// <para>A first line of exactly <c>#note</c> makes it an internal note.</para>
     /// </summary>
     private async Task<ProcessResult> ProcessAgentReplyAsync(
-        InboundMessage message, string address, InboundEmail inboundEmail, CancellationToken ct)
+        InboundMessage message, string address, InboundEmail inboundEmail, TicketService tickets, CancellationToken ct)
     {
         if (message.IsAutoReply())
         {
@@ -375,7 +446,7 @@ public class InboundEmailService
         // Through TicketService, so ReplyCreated fires and the customer is
         // emailed exactly as for a reply typed in the app. A note fires
         // InternalNoteAdded instead and emails no customer.
-        var reply = await _tickets.AddReplyAsync(
+        var reply = await tickets.AddReplyAsync(
             ticket, body, authorId: userId, authorType: "inbound_email", isNote: isNote, ct: ct);
 
         inboundEmail.TicketId = ticket.Id;
@@ -386,7 +457,7 @@ public class InboundEmailService
 
         if (!isNote)
         {
-            await ReopenAfterReplyAsync(ticket, InboundEmailSettings.AgentReply, userId, ct);
+            await ReopenAfterReplyAsync(tickets, ticket, InboundEmailSettings.AgentReply, userId, ct);
         }
 
         inboundEmail.Status = "replied";
@@ -528,7 +599,7 @@ public class InboundEmailService
     /// reopen_on_requester_reply / reopen_on_agent_reply say: always (resolved or
     /// closed), resolved_only, or never.
     /// </summary>
-    private async Task ReopenAfterReplyAsync(Ticket ticket, string kind, string? causerId, CancellationToken ct)
+    private async Task ReopenAfterReplyAsync(TicketService tickets, Ticket ticket, string kind, string? causerId, CancellationToken ct)
     {
         var reopen = await _replySettings.ReopenOnReplyAsync(kind, ct) switch
         {
@@ -539,7 +610,7 @@ public class InboundEmailService
 
         if (reopen)
         {
-            await _tickets.ChangeStatusAsync(ticket, TicketStatus.Reopened, causerId, ct);
+            await tickets.ChangeStatusAsync(ticket, TicketStatus.Reopened, causerId, ct);
         }
     }
 

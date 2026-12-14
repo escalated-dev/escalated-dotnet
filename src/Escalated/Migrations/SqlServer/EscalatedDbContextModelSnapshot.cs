@@ -1373,6 +1373,10 @@ namespace Escalated.Migrations.SqlServer
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("DeliveryKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("FromEmail")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -1386,12 +1390,19 @@ namespace Escalated.Migrations.SqlServer
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
+                    b.Property<bool>("InternalNote")
+                        .HasColumnType("bit");
+
                     b.Property<string>("MessageId")
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
                     b.Property<DateTime?>("ProcessedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<int?>("ReplyId")
                         .HasColumnType("int");
@@ -1413,6 +1424,10 @@ namespace Escalated.Migrations.SqlServer
                         .HasColumnType("nvarchar(255)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DeliveryKey")
+                        .IsUnique()
+                        .HasFilter("[DeliveryKey] IS NOT NULL");
 
                     b.HasIndex("MessageId");
 

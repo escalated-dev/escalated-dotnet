@@ -278,6 +278,7 @@ public static class EscalatedModelConfiguration
         {
             e.ToTable($"{prefix}inbound_emails");
             e.HasIndex(i => i.MessageId);
+            e.HasIndex(i => i.DeliveryKey).IsUnique();
         });
 
         modelBuilder.Entity<Role>(e =>

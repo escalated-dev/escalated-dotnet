@@ -123,6 +123,12 @@ public class InboundEmailController : ControllerBase
         }
         catch (Exception ex)
         {
+            // Do not flush a failed delivery's tracked writes when recording its failure.
+            _db.ChangeTracker.Clear();
+            inboundEmail = await _db.InboundEmails.SingleAsync(row => row.Id == inboundEmail.Id, ct);
+            if (inboundEmail.Status != "pending")
+                throw;
+            inboundEmail.DeliveryKey = null;
             inboundEmail.Status = "failed";
             inboundEmail.ProcessedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync(ct);

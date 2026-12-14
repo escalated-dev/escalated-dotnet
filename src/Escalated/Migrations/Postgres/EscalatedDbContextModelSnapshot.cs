@@ -1373,6 +1373,10 @@ namespace Escalated.Migrations.Postgres
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DeliveryKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("FromEmail")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -1386,12 +1390,19 @@ namespace Escalated.Migrations.Postgres
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
+                    b.Property<bool>("InternalNote")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("MessageId")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
                     b.Property<DateTime?>("ProcessedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<int?>("ReplyId")
                         .HasColumnType("integer");
@@ -1413,6 +1424,9 @@ namespace Escalated.Migrations.Postgres
                         .HasColumnType("character varying(255)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DeliveryKey")
+                        .IsUnique();
 
                     b.HasIndex("MessageId");
 
