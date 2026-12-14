@@ -26,9 +26,9 @@ public class InboundEmailControllerTests
     private const string Secret = "test-inbound-secret";
 
     private static (InboundEmailController controller, Data.EscalatedDbContext db)
-        CreateController()
+        CreateController(Data.EscalatedDbContext? context = null)
     {
-        var db = TestHelpers.CreateInMemoryDb();
+        var db = context ?? TestHelpers.CreateInMemoryDb();
         var options = Options.Create(new EscalatedOptions
         {
             Email = new EmailOptions
@@ -128,11 +128,56 @@ public class InboundEmailControllerTests
         }
 
         Assert.Equal(2, await db.InboundEmails.CountAsync());
+        Assert.Equal(1, await db.Tickets.CountAsync());
+        Assert.Single(await db.InboundEmails.Where(row => row.DeliveryKey != null).ToListAsync());
+        var created = await db.Tickets.SingleAsync();
+        Assert.All(await db.InboundEmails.ToListAsync(), row => Assert.Equal(created.Id, row.TicketId));
         // No unique key on the Message-ID: on a real database a redelivery must not hit a
         // constraint violation (a 500 the provider would keep retrying).
         var messageIdIndexes = db.Model.FindEntityType(typeof(InboundEmail))!.GetIndexes()
             .Where(i => i.Properties.Any(p => p.Name == nameof(InboundEmail.MessageId)));
         Assert.All(messageIdIndexes, index => Assert.False(index.IsUnique));
+    }
+
+    [Fact]
+    public async Task Inbound_RetryUsesPersistedReplyAndKeepsNewSendersIndependent()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<Data.EscalatedDbContext>().UseSqlite(connection).Options;
+        await using var db = new Data.EscalatedDbContext(options);
+        await db.Database.MigrateAsync();
+        var ticket = new Ticket { Reference = "ESC-101", Subject = "Printer", GuestEmail = "alice@example.com" };
+        db.Tickets.Add(ticket);
+        await db.SaveChangesAsync();
+        var address = Escalated.Services.Email.MessageIdUtil.BuildReplyTo(ticket.Id, Secret, "support.example.com");
+
+        async Task<JsonElement> Deliver(string sender, string id)
+        {
+            await using var context = new Data.EscalatedDbContext(options);
+            var (controller, _) = CreateController(context);
+            SetSecret(controller, Secret);
+            SetBody(controller, JsonSerializer.Serialize(new
+            {
+                From = sender,
+                To = address,
+                Subject = "Printer",
+                TextBody = "Update",
+                MessageID = id,
+            }));
+            var response = Assert.IsType<AcceptedResult>(await controller.Inbound("postmark", CancellationToken.None));
+            return JsonSerializer.SerializeToElement(response.Value);
+        }
+
+        var first = await Deliver("alice@example.com", "same");
+        var retry = await Deliver("alice@example.com", "same");
+        Assert.Equal(first.GetProperty("replyId").GetInt32(), retry.GetProperty("replyId").GetInt32());
+        Assert.Equal(1, await db.Replies.CountAsync());
+        var other = await Deliver("bob@example.com", "same");
+        Assert.NotEqual(ticket.Id, other.GetProperty("ticketId").GetInt32());
+        await Deliver("alice@example.com", "");
+        await Deliver("alice@example.com", " ");
+        Assert.Equal(3, await db.Replies.CountAsync());
     }
 
     [Fact]

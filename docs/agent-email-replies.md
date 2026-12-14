@@ -91,6 +91,11 @@ Identity comes from the signed address. `From` and sender authentication only
 confirm it.
 
 A rejected message is kept in the inbound email table with status `rejected`.
+The InboundDeliveryKey migration keeps a unique hash of the sender and Message-ID
+on the first completed delivery. Each retry still gets its own audit row, with
+the saved outcome and IDs. The original write and key commit together. A failed
+transaction can retry, and messages without IDs are processed independently.
+Keep the original audit row for as long as retries must be recognized.
 There is no column for the reason, so it is returned as `reason` in the
 webhook response and logged as a warning with the inbound email id. The
 notice goes to the address stored on the user's account, never to the `From`

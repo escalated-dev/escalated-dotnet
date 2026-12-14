@@ -11,6 +11,15 @@ public class InboundEmail
     [MaxLength(255)]
     public string? MessageId { get; set; }
 
+    // Only the first successful delivery holds the key. Retries keep their own audit rows.
+    [MaxLength(64)]
+    public string? DeliveryKey { get; set; }
+
+    [MaxLength(64)]
+    public string? RejectionReason { get; set; }
+
+    public bool InternalNote { get; set; }
+
     [MaxLength(255)]
     public string FromEmail { get; set; } = string.Empty;
 

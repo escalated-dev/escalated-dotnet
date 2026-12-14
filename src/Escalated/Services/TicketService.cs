@@ -16,6 +16,21 @@ public class TicketService
     private readonly EscalatedOptions _options;
     private readonly MentionService? _mentions;
 
+    // Writers that own a transaction can dispatch after commit. Listeners
+    // may use independent connections and need to see the committed record.
+    internal TicketService DeferEvents(List<Func<Task>> afterCommit) =>
+        new(_db, new DeferredEvents(_events, afterCommit), Options.Create(_options), _mentions);
+
+    private sealed class DeferredEvents(IEscalatedEventDispatcher events, List<Func<Task>> pending)
+        : IEscalatedEventDispatcher
+    {
+        public Task DispatchAsync<TEvent>(TEvent value, CancellationToken ct = default) where TEvent : class
+        {
+            pending.Add(() => events.DispatchAsync(value, ct));
+            return Task.CompletedTask;
+        }
+    }
+
     public TicketService(EscalatedDbContext db, IEscalatedEventDispatcher events, IOptions<EscalatedOptions> options,
         MentionService? mentions = null)
     {
