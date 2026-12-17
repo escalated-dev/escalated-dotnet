@@ -153,6 +153,8 @@
   <a href="https://inertiajs.com"><img src="https://img.shields.io/badge/Inertia.js-9553E9?style=for-the-badge&logo=inertia&logoColor=white" alt="Inertia.js"></a>
   <a href="https://www.postgresql.org"><img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL"></a>
   <a href="https://www.sqlite.org"><img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite"></a>
+  <a href="https://github.com/escalated-dev/escalated-dotnet/releases/latest"><img src="https://img.shields.io/github/v/release/escalated-dev/escalated-dotnet?label=GitHub%20release&color=24292F&style=for-the-badge&logo=github&logoColor=white" alt="Latest escalated-dotnet release on GitHub"></a>
+  <a href="https://www.npmjs.com/package/@escalated-dev/escalated"><img src="https://img.shields.io/badge/UI_on_npm-CB3837?style=for-the-badge&logo=npm&logoColor=white" alt="Shared Vue UI on npm"></a>
 </p>
 
 ## 快速开始
