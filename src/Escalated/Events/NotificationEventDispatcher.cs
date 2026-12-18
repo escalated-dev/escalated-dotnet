@@ -52,7 +52,19 @@ public class NotificationEventDispatcher : IEscalatedEventDispatcher
                 case ReplyCreatedEvent e when !e.Reply.IsInternalNote:
                     var ticket = e.Reply.Ticket ?? await scope.ServiceProvider.GetRequiredService<EscalatedDbContext>()
                         .Tickets.AsNoTracking().FirstOrDefaultAsync(t => t.Id == e.Reply.TicketId, ct);
-                    if (ticket is not null && !IsChat(ticket)) await sender.SendReplyNotificationAsync(e.Reply, ticket, ct);
+                    if (ticket is null) break;
+                    if (IsChat(ticket))
+                    {
+                        // The ticket keeps its chat type after the session ends.
+                        var status = await scope.ServiceProvider.GetRequiredService<EscalatedDbContext>()
+                            .ChatSessions.AsNoTracking()
+                            .Where(s => s.TicketId == ticket.Id)
+                            .OrderByDescending(s => s.Id)
+                            .Select(s => s.Status)
+                            .FirstOrDefaultAsync(ct);
+                        if (status != "ended") break;
+                    }
+                    await sender.SendReplyNotificationAsync(e.Reply, ticket, ct);
                     break;
                 case TicketAssignedEvent e:
                     await sender.SendAssignmentNotificationAsync(e.Ticket, e.AgentId, e.CauserId, ct);
