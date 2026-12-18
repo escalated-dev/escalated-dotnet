@@ -228,6 +228,23 @@ public class NotificationEmailTests
     }
 
     [Fact]
+    public async Task FollowUpAfterChatEnds_EmailsTheVisitor()
+    {
+        var (host, mail) = await StartAsync();
+        await using var _ = host;
+        using var scope = host.Services.CreateScope();
+        var chats = scope.ServiceProvider.GetRequiredService<ChatSessionService>();
+        var session = await chats.StartAsync("Visitor", "visitor@example.com", "Hello?");
+        await chats.EndAsync(session.Id, Agent);
+        Assert.Empty(mail.Sent);
+
+        var response = await host.ClientFor(Agent).PostAsJsonAsync(
+            $"/support/agent/tickets/{session.TicketId}/reply", new { body = "Following up" });
+        response.EnsureSuccessStatusCode();
+        Assert.Equal("visitor@example.com", Assert.Single(mail.Sent).ToEmail);
+    }
+
+    [Fact]
     public async Task AHostSender_ReceivesTheCallsInstead()
     {
         var host = await EscalatedTestHost.StartAsync(configureServices: services =>
