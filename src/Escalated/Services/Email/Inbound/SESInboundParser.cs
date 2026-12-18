@@ -48,6 +48,31 @@ public class SESInboundParser : IInboundEmailParser
         _signatures = signatures;
     }
 
+    protected virtual Task<HttpResponseMessage> SendStorageRequestAsync(HttpRequestMessage request, CancellationToken ct)
+        => SesStorage.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+
+    private async Task<byte[]?> StoredMessageAsync(JsonElement notification, JsonElement receipt, JsonElement envelope,
+        bool verified, CancellationToken ct)
+    {
+        var bucket = Environment.GetEnvironmentVariable("ESCALATED_SES_S3_BUCKET");
+        if (string.IsNullOrEmpty(bucket) || !string.IsNullOrEmpty(TryGetString(notification, "content"))
+            || receipt.ValueKind != JsonValueKind.Object || !receipt.TryGetProperty("action", out var action)
+            || TryGetString(action, "type") != "S3" || TryGetString(action, "bucketName") != bucket)
+        {
+            return null;
+        }
+        var topic = Environment.GetEnvironmentVariable("ESCALATED_SES_TOPIC_ARN");
+        if (!verified || string.IsNullOrEmpty(topic) || TryGetString(envelope, "TopicArn") != topic)
+        {
+            throw new InvalidOperationException("SES storage requires a verified notification from the configured topic.");
+        }
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var request = SesStorage.Request(bucket, TryGetString(action, "objectKey"));
+        using var response = await SendStorageRequestAsync(request, timeout.Token);
+        return await SesStorage.ReadAsync(response, timeout.Token);
+    }
+
     public string Name => "ses";
 
     public async Task<InboundMessage> ParseAsync(object rawPayload, CancellationToken ct = default)
@@ -129,16 +154,18 @@ public class SESInboundParser : IInboundEmailParser
         inReplyTo ??= headers.GetValueOrDefault("In-Reply-To");
         references ??= headers.GetValueOrDefault("References");
 
-        var (bodyText, bodyHtml) = ExtractBody(notification);
+        var verified = _signatures is not null && await _signatures.VerifyAsync(root, ct);
+        var receipt = notification.TryGetProperty("receipt", out var receiptEl) ? receiptEl : default;
+        var stored = await StoredMessageAsync(notification, receipt, root, verified, ct);
+        var (bodyText, bodyHtml) = ExtractBody(notification, stored);
 
         // The receipt verdicts are trusted only when Amazon's signature on the SNS
         // message checks out: anyone holding the webhook secret could otherwise
         // write "dmarcVerdict": "PASS" for any sender. An Authentication-Results
         // header inside the message is never read.
         SenderAuthenticationResult? authentication = null;
-        if (_signatures is not null && await _signatures.VerifyAsync(root, ct))
+        if (verified)
         {
-            var receipt = notification.TryGetProperty("receipt", out var receiptEl) ? receiptEl : default;
             authentication = SenderAuthentication.FromSesReceipt(
                 receipt,
                 mail.ValueKind == JsonValueKind.Object ? TryGetString(mail, "source") : null,
@@ -259,10 +286,10 @@ public class SESInboundParser : IInboundEmailParser
     /// Returns <c>(null, null)</c> when the field is absent,
     /// malformed, or the MIME parse fails.
     /// </summary>
-    private static (string? Text, string? Html) ExtractBody(JsonElement notification)
+    private static (string? Text, string? Html) ExtractBody(JsonElement notification, byte[]? stored)
     {
         var contentB64 = TryGetString(notification, "content");
-        if (string.IsNullOrEmpty(contentB64))
+        if (stored is null && string.IsNullOrEmpty(contentB64))
         {
             return (null, null);
         }
@@ -270,7 +297,7 @@ public class SESInboundParser : IInboundEmailParser
         byte[] raw;
         try
         {
-            raw = Convert.FromBase64String(contentB64);
+            raw = stored ?? Convert.FromBase64String(contentB64!);
         }
         catch (FormatException)
         {

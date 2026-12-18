@@ -9,6 +9,84 @@ public class SESInboundParserTests
 {
     private readonly SESInboundParser _parser = new();
 
+    private sealed class StoredParser(SnsSignatureVerifier verifier) : SESInboundParser(verifier)
+    {
+        public bool Partial { get; set; }
+        protected override Task<HttpResponseMessage> SendStorageRequestAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("https://s3.us-east-1.amazonaws.com/mail.example.org/mail/a%20%2Bb", request.RequestUri!.AbsoluteUri);
+            Assert.Contains("Credential=testkey/", request.Headers.Authorization!.ToString());
+            return Task.FromResult(new HttpResponseMessage(Partial ? System.Net.HttpStatusCode.PartialContent : System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("Content-Type: text/plain\r\n\r\nHello")
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Parse_VerifiedStorage_PreservesKeyAndRejectsPartialResponse()
+    {
+        using var signer = new SnsTestSigner();
+        var parser = new StoredParser(signer.Verifier());
+        var envelope = Confirmation();
+        envelope["Type"] = "Notification";
+        envelope["Message"] = JsonSerializer.Serialize(new
+        {
+            mail = new { },
+            receipt = new { action = new { type = "S3", bucketName = "mail.example.org", objectKey = "mail/a +b" } }
+        });
+        var settings = new Dictionary<string, string>
+        {
+            ["ESCALATED_SES_TOPIC_ARN"] = envelope["TopicArn"],
+            ["ESCALATED_SES_S3_BUCKET"] = "mail.example.org",
+            ["ESCALATED_SES_S3_REGION"] = "us-east-1",
+            ["ESCALATED_SES_S3_KEY"] = "testkey",
+            ["ESCALATED_SES_S3_SECRET"] = "testsecret"
+        };
+        var previous = settings.Keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
+        try
+        {
+            foreach (var pair in settings)
+            {
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+            var signed = signer.Sign(envelope);
+            Assert.Equal("Hello", (await parser.ParseAsync(signed)).BodyText);
+            parser.Partial = true;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => parser.ParseAsync(signed));
+        }
+        finally
+        {
+            foreach (var pair in previous)
+            {
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Parse_StoredMessage_RequiresVerifiedTopicBeforeReading()
+    {
+        const string bucket = "ESCALATED_SES_S3_BUCKET";
+        var previous = Environment.GetEnvironmentVariable(bucket);
+        try
+        {
+            Environment.SetEnvironmentVariable(bucket, "mail.example.org");
+            var envelope = Confirmation();
+            envelope["Type"] = "Notification";
+            envelope["Message"] = JsonSerializer.Serialize(new
+            {
+                mail = new { },
+                receipt = new { action = new { type = "S3", bucketName = "mail.example.org", objectKey = "inbound/1" } }
+            });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _parser.ParseAsync(JsonSerializer.SerializeToElement(envelope)));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(bucket, previous);
+        }
+    }
+
     [Fact]
     public void Name_IsSes()
     {
