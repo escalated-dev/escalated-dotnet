@@ -2,6 +2,7 @@ using Escalated.Data;
 using Escalated.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
@@ -25,6 +26,15 @@ public class BaselineMigrationTests
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync()) tables.Add(reader.GetString(0));
         return tables;
+    }
+
+    [Fact]
+    public void DesignTimeTools_UseTheHostDatabase()
+    {
+        var context = typeof(EscalatedDbContext);
+        var factory = typeof(IDesignTimeDbContextFactory<EscalatedDbContext>);
+        Assert.DoesNotContain(context.Assembly.GetTypes(), type =>
+            !type.IsAbstract && factory.IsAssignableFrom(type));
     }
 
     [Fact]

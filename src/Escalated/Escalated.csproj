@@ -17,6 +17,12 @@
     <PackageTags>helpdesk;ticketing;support;sla;asp.net-core</PackageTags>
   </PropertyGroup>
 
+  <!-- Only maintainers scaffolding provider migrations need a design-time factory.
+       Shipping one makes dotnet ef ignore the consuming application's database. -->
+  <ItemGroup Condition="'$(EscalatedScaffoldMigrations)' != 'true'">
+    <Compile Remove="Data/EscalatedDbContextFactory.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
