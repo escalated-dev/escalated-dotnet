@@ -404,7 +404,8 @@ public class SsoService
                 if (signed.SignedInfo!.References.Count != 1
                     || signed.SignedInfo.References[0] is not Reference reference
                     || reference.Uri != "#" + id
-                    || Enumerable.Range(0, reference.TransformChain.Count).Any(i => !AllowedTransforms.Contains(reference.TransformChain[i].Algorithm)))
+                    || Enumerable.Range(0, reference.TransformChain.Count).Any(i =>
+                        reference.TransformChain[i].Algorithm is not string algorithm || !AllowedTransforms.Contains(algorithm)))
                 {
                     continue;
                 }
