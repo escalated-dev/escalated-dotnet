@@ -14,6 +14,8 @@ namespace Escalated.Events;
 /// public reply, an assignment, a status change, an escalation, a resolution and
 /// an SLA breach each call the matching sender method. Live chat tickets are
 /// skipped for the ticket and reply notices; the chat itself is the conversation.
+/// A chat that ends unanswered gets its new-ticket notice then, and reply notices
+/// resume once a chat has ended.
 ///
 /// <para>The sender (the host's, or the default <see cref="EmailNotificationSender"/>)
 /// is resolved from a fresh scope per event. A failure is logged and never fails
@@ -33,7 +35,7 @@ public class NotificationEventDispatcher : IEscalatedEventDispatcher
     public async Task DispatchAsync<TEvent>(TEvent @event, CancellationToken ct = default) where TEvent : class
     {
         if (@event is not (TicketCreatedEvent or ReplyCreatedEvent or TicketAssignedEvent or TicketStatusChangedEvent
-            or TicketEscalatedEvent or TicketResolvedEvent or SlaBreachedEvent))
+            or TicketEscalatedEvent or TicketResolvedEvent or SlaBreachedEvent or Services.ChatSessionAbandonedEvent))
         {
             return;
         }
@@ -47,6 +49,11 @@ public class NotificationEventDispatcher : IEscalatedEventDispatcher
             switch (@event)
             {
                 case TicketCreatedEvent e when !IsChat(e.Ticket):
+                    await sender.SendNewTicketNotificationAsync(e.Ticket, ct);
+                    break;
+                case Services.ChatSessionAbandonedEvent e:
+                    // Held back while the chat was live; nobody answered, so the
+                    // ticket now continues by email.
                     await sender.SendNewTicketNotificationAsync(e.Ticket, ct);
                     break;
                 case ReplyCreatedEvent e when !e.Reply.IsInternalNote:
