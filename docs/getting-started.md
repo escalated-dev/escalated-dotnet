@@ -12,9 +12,40 @@
 
 ### 1. Install the Package
 
+The package is not on NuGet yet. Build it from the release tag into a local folder:
+
 ```bash
-dotnet add package Escalated
+git clone --branch v0.2.18 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
+dotnet pack escalated-dotnet/src/Escalated -c Release -o ./packages
 ```
+
+Add a `nuget.config` next to your project or solution. The source mapping makes
+`Escalated` come only from that folder, so a package of the same name on nuget.org is
+never used in its place:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="escalated-local" value="./packages" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="escalated-local">
+      <package pattern="Escalated" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+```bash
+dotnet add package Escalated --version 0.2.18
+```
+
+Once the package is published on NuGet, `dotnet add package Escalated` is all you need
+and the `nuget.config` can go.
 
 ### 2. Register Services
 
@@ -93,8 +124,12 @@ await app.Services.MigrateEscalatedDatabaseAsync();
 ```
 
 or from the command line with `dotnet ef database update --context EscalatedDbContext`.
-A database created earlier with `EnsureCreated()` is adopted: the baseline is recorded
-as applied and only later migrations run.
+
+Only `MigrateEscalatedDatabaseAsync()` adopts a database created earlier with
+`EnsureCreated()`: it records the baseline as applied, and only later migrations run.
+The command line does not: it tries to create the existing tables and fails. For such
+a database, start the app once with `MigrateEscalatedDatabaseAsync()`; the command line
+works after that.
 
 Visit `/support` -- you're live.
 

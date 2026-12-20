@@ -163,9 +163,15 @@
 The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
 
 ```bash
-dotnet add package Escalated
+# Not on NuGet yet: build the v0.2.18 release tag into a local package folder.
+git clone --branch v0.2.18 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
+dotnet pack escalated-dotnet/src/Escalated -c Release -o ./packages
+# Map Escalated to ./packages in nuget.config (see the getting started guide), then:
+dotnet add package Escalated --version 0.2.18
 dotnet ef database update --context EscalatedDbContext
 ```
+
+Once the package is published on NuGet, `dotnet add package Escalated` replaces the first three commands. The [getting started guide](docs/getting-started.md#1-install-the-package) has the `nuget.config` that keeps `Escalated` coming from your local folder.
 
 Register it in `Program.cs` with `builder.Services.AddEscalated(...)` and `app.MapEscalated()`, then visit `/support`. Needs .NET 8+ and SQL Server, SQLite or PostgreSQL. The [getting started guide](docs/getting-started.md) covers configuration and authorization, and [the Inertia UI](docs/inertia-ui.md) turns on the shared screens.
 
