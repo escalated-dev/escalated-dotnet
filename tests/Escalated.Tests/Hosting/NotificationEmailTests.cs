@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Escalated.Configuration;
+using Escalated.Enums;
 using Escalated.Events;
 using Escalated.Models;
 using Escalated.Notifications;
@@ -242,6 +243,57 @@ public class NotificationEmailTests
             $"/support/agent/tickets/{session.TicketId}/reply", new { body = "Following up" });
         response.EnsureSuccessStatusCode();
         Assert.Equal("visitor@example.com", Assert.Single(mail.Sent).ToEmail);
+    }
+
+    [Fact]
+    public async Task AnUnansweredChat_BecomesAnOpenTicketAndSendsTheNewTicketEmailOnce()
+    {
+        var (host, mail) = await StartAsync();
+        await using var _ = host;
+        int sessionId, ticketId;
+        using (var scope = host.Services.CreateScope())
+        {
+            var session = await scope.ServiceProvider.GetRequiredService<ChatSessionService>()
+                .StartAsync("Visitor", "visitor@example.com", "Anyone there?");
+            Assert.Equal("waiting", session.Status);
+            (sessionId, ticketId) = (session.Id, session.TicketId);
+        }
+        Assert.Empty(mail.Sent);
+
+        // Still inside the wait: nothing happens yet.
+        using (var scope = host.Services.CreateScope())
+        {
+            var chats = scope.ServiceProvider.GetRequiredService<ChatSessionService>();
+            Assert.Equal(0, await chats.AbandonUnansweredAsync(ChatSessionService.AbandonAfter));
+        }
+        Assert.Empty(mail.Sent);
+
+        await host.SeedAsync(async db =>
+        {
+            var waiting = await db.ChatSessions.SingleAsync(s => s.Id == sessionId);
+            waiting.CreatedAt = DateTime.UtcNow - ChatSessionService.AbandonAfter - TimeSpan.FromMinutes(1);
+            await db.SaveChangesAsync();
+        });
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var chats = scope.ServiceProvider.GetRequiredService<ChatSessionService>();
+            Assert.Equal(1, await chats.AbandonUnansweredAsync(ChatSessionService.AbandonAfter));
+            Assert.Equal(0, await chats.AbandonUnansweredAsync(ChatSessionService.AbandonAfter));
+        }
+
+        var opening = Assert.Single(mail.Sent);
+        Assert.Equal("visitor@example.com", opening.ToEmail);
+        Assert.Equal($"<ticket-{ticketId}@{Domain}>", opening.MessageId);
+        Assert.Equal("ended", await host.QueryAsync(db => db.ChatSessions.Where(s => s.Id == sessionId).Select(s => s.Status).SingleAsync()));
+        Assert.Equal(TicketStatus.Open, await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticketId).Select(t => t.Status).SingleAsync()));
+
+        // Agent replies now reach the visitor by email.
+        var response = await host.ClientFor(Agent).PostAsJsonAsync(
+            $"/support/agent/tickets/{ticketId}/reply", new { body = "Sorry for the wait" });
+        response.EnsureSuccessStatusCode();
+        Assert.Equal(2, mail.Sent.Count);
+        Assert.Equal("visitor@example.com", mail.Sent.Last().ToEmail);
     }
 
     [Fact]

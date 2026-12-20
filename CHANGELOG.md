@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   success after migrating a temporary SQLite file. Check the configured database and
   run the update again if its tables are missing. Package maintainers can set
   `EscalatedScaffoldMigrations=true` when generating provider migrations.
+- End chats that wait 10 minutes without an agent, as the other backends do. The ticket
+  stays open, the visitor gets the new-ticket email that was held back during the chat,
+  and later replies are emailed. Before, an unanswered chat was only ended after 30 idle
+  minutes, its ticket was resolved, and nobody was emailed.
 - Staff API `POST /tickets/{reference}/macro` now answers `Macro "<name>" applied.` as staff
   API contract v1 says. An unknown macro, or one that is neither shared nor yours, is 404
   instead of 422. A missing or non-integer `macro_id` is still 422.
