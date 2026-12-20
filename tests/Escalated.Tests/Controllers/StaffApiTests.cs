@@ -26,6 +26,31 @@ public class StaffApiTests
     }
 
     [Fact]
+    public async Task MacroRouteAnswersAsTheStaffContractSays()
+    {
+        await using var app = await StartAsync();
+        var ticket = await app.TicketAsync();
+        var shared = new Macro { Name = "Raise priority", Actions = """[{"type":"priority","value":"high"}]""" };
+        var hidden = new Macro { Name = "Private", IsShared = false, CreatedBy = OtherAgent, Actions = """[{"type":"priority","value":"urgent"}]""" };
+        await app.Host.SeedAsync(async db =>
+        {
+            db.AddRange(shared, hidden);
+            await db.SaveChangesAsync();
+        });
+        var client = app.Host.Client;
+        var path = "/support/api/v1/tickets/" + ticket.Reference + "/macro";
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await app.TokenAsync(Agent, null));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(path, new { macro_id = hidden.Id })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(path, new { macro_id = 2147483000 })).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(path, new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(path, new { macro_id = "abc" })).StatusCode);
+        var applied = await client.PostAsJsonAsync(path, new { macro_id = shared.Id });
+        Assert.Equal(HttpStatusCode.OK, applied.StatusCode);
+        Assert.Equal("Macro \"Raise priority\" applied.", (await applied.Content.ReadFromJsonAsync<Dictionary<string, string>>())!["message"]);
+        Assert.Equal(TicketPriority.High, await app.Host.QueryAsync(async db => (await db.Tickets.FindAsync(ticket.Id))!.Priority));
+    }
+
+    [Fact]
     public async Task StaffTokenCannotEscalateThroughMacrosOrAdminAbility()
     {
         var grants = new HashSet<string> { "ticket.view", "ticket.edit", "macro.view", "ticket.delete" };

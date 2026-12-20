@@ -360,7 +360,8 @@ public sealed class StaffController(EscalatedDbContext db, TicketAccess access, 
         if (ticket == null) return Missing();
         if (!int.TryParse(Field(input, "macro_id"), out var id)) return Invalid("macro_id");
         var macro = await VisibleMacros.FirstOrDefaultAsync(m => m.Id == id, ct);
-        if (macro == null) return Invalid("macro_id");
+        // Unknown, or neither shared nor the caller's: the same 404 either way.
+        if (macro == null) return NotFound(new { message = "Macro not found." });
         var grants = await permissions.TokenPermissionsAsync(Actor, ct);
         var state = ticket.Status;
         if (UiPresenter.ParseJson(macro.Actions) is not JsonElement { ValueKind: JsonValueKind.Array } actions)
@@ -388,6 +389,6 @@ public sealed class StaffController(EscalatedDbContext db, TicketAccess access, 
             }
         }
         await macros.ApplyAsync(macro, ticket, Actor, ct);
-        return Ok(new { message = $"Applied {macro.Name}." });
+        return Ok(new { message = $"Macro \"{macro.Name}\" applied." });
     }
 }
