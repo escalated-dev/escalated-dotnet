@@ -533,7 +533,7 @@ public class TicketService
                 : null,
             CreatedAt = DateTime.UtcNow
         };
-        _db.TicketActivities.Add(activity);
+        await _db.TicketActivities.AddAsync(activity, ct);
     }
 
     /// <summary>

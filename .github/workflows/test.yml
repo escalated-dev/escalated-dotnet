@@ -24,6 +24,9 @@ jobs:
       - name: Audit the library and tests
         run: dotnet restore Escalated.sln -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
+      - name: Reject unsupported dependency targets in the net8.0 library
+        run: dotnet build src/Escalated/Escalated.csproj --no-restore -warnaserror
+
       - name: Audit the demo host
         run: dotnet restore docker/host-app/EscalatedDemoHost.csproj -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
