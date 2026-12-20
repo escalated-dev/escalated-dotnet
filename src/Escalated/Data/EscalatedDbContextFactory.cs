@@ -8,7 +8,7 @@ namespace Escalated.Data;
 /// migrations. The package ships one migration set per provider (see
 /// <see cref="EscalatedMigrationsAssembly"/>), so the provider is an argument:
 /// <code>
-/// dotnet ef migrations add &lt;Name&gt; --project src/Escalated --startup-project src/Escalated \
+/// EscalatedScaffoldMigrations=true dotnet ef migrations add &lt;Name&gt; --project src/Escalated --startup-project src/Escalated \
 ///   --output-dir Migrations/Postgres --namespace Escalated.Migrations.Postgres -- postgres
 /// </code>
 /// Run it once for each of <c>sqlite</c>, <c>postgres</c> and <c>sqlserver</c> with the

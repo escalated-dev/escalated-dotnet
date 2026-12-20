@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Use the host database for `dotnet ef database update`. Earlier versions could report
+  success after migrating a temporary SQLite file. Check the configured database and
+  run the update again if its tables are missing. Package maintainers can set
+  `EscalatedScaffoldMigrations=true` when generating provider migrations.
+
 ## [0.2.18] - 2026-12-19
 
 ### Added
