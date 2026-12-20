@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   success after migrating a temporary SQLite file. Check the configured database and
   run the update again if its tables are missing. Package maintainers can set
   `EscalatedScaffoldMigrations=true` when generating provider migrations.
+- End chats that wait 10 minutes without an agent, as the other backends do. The ticket
+  stays open, the visitor gets the new-ticket email that was held back during the chat,
+  and later replies are emailed. Before, an unanswered chat was only ended after 30 idle
+  minutes, its ticket was resolved, and nobody was emailed.
 - The getting started guide no longer says `dotnet ef database update` adopts a database
   created with `EnsureCreated()`. Only `MigrateEscalatedDatabaseAsync()` does; run it once
   before using the command line on such a database.

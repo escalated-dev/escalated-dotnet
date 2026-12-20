@@ -145,7 +145,7 @@ as a hosted service, so they start with your app and need no scheduler:
 | `AutomationBackgroundService` | every 5 minutes | Automations |
 | `WorkflowDelayedActionBackgroundService` | every minute | Delayed workflow actions |
 | `TicketSnoozeBackgroundService` | every minute | Wakes snoozed tickets |
-| `ChatCleanupBackgroundService` | every minute | Closes idle and abandoned chats |
+| `ChatCleanupBackgroundService` | every minute | Ends chats nobody answered within 10 minutes (their tickets continue by email) and chats idle for 30 minutes |
 | `RetentionPurgeBackgroundService` | daily | Data retention purges |
 
 They only run while the app process runs. On IIS, turn off the application pool's

@@ -7,8 +7,10 @@ using Microsoft.Extensions.Logging;
 namespace Escalated.Services;
 
 /// <summary>
-/// Background service that periodically ends chat sessions which have been
-/// idle (no activity) for longer than the configured timeout.
+/// Background service that, every minute, ends chats that waited
+/// <see cref="ChatSessionService.AbandonAfter"/> without an agent (their tickets
+/// stay open and continue by email), then chat sessions which have been idle
+/// (no activity) for longer than the configured timeout.
 /// </summary>
 public class ChatCleanupBackgroundService : BackgroundService
 {
@@ -47,6 +49,12 @@ public class ChatCleanupBackgroundService : BackgroundService
         using var scope = _serviceProvider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<EscalatedDbContext>();
         var chatService = scope.ServiceProvider.GetRequiredService<ChatSessionService>();
+
+        var abandoned = await chatService.AbandonUnansweredAsync(ChatSessionService.AbandonAfter, ct);
+        if (abandoned > 0)
+        {
+            _logger.LogInformation("Ended {Count} unanswered chat session(s); their tickets continue by email.", abandoned);
+        }
 
         var cutoff = DateTime.UtcNow - _idleTimeout;
 
