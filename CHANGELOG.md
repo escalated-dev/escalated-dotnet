@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   success after migrating a temporary SQLite file. Check the configured database and
   run the update again if its tables are missing. Package maintainers can set
   `EscalatedScaffoldMigrations=true` when generating provider migrations.
+- Save attachments from SES mail, both the message read from S3 and inline `content`.
+  Only the text and HTML bodies were read before, so attachments were dropped. They are
+  stored with the same limits as other inline attachments.
 
 ## [0.2.18] - 2026-12-19
 
