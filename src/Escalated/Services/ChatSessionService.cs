@@ -298,6 +298,52 @@ public class ChatSessionService
     }
 
     /// <summary>
+    /// How long a chat may wait for an agent before
+    /// <see cref="AbandonUnansweredAsync"/> turns it into an ordinary ticket
+    /// (10 minutes, as in the other Escalated backends).
+    /// </summary>
+    public static readonly TimeSpan AbandonAfter = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Ends every chat that has waited longer than <paramref name="wait"/> without
+    /// an agent. Its ticket stays open and continues by email: the visitor and any
+    /// assignee get the new-ticket email that was held back while the chat was
+    /// live (<see cref="ChatSessionAbandonedEvent"/>), and later replies are
+    /// emailed. Webhooks receive <c>chat.ended</c>. Returns how many chats ended.
+    /// </summary>
+    public async Task<int> AbandonUnansweredAsync(TimeSpan wait, CancellationToken ct = default)
+    {
+        var cutoff = DateTime.UtcNow - wait;
+        var ids = await _db.ChatSessions
+            .Where(s => s.Status == "waiting" && s.AgentId == null && s.CreatedAt <= cutoff)
+            .Select(s => s.Id)
+            .ToListAsync(ct);
+
+        var abandoned = 0;
+        foreach (var id in ids)
+        {
+            var session = await FindByIdAsync(id, ct);
+            if (session is null || session.Status != "waiting" || session.AgentId is not null) continue;
+
+            session.Status = "ended";
+            session.EndedAt = DateTime.UtcNow;
+            session.UpdatedAt = DateTime.UtcNow;
+            _db.ChatSessions.Update(session);
+            await _db.SaveChangesAsync(ct);
+            abandoned++;
+
+            await _events.DispatchAsync(new ChatSessionEndedEvent(session, null), ct);
+            var ticket = await _db.Tickets.FirstOrDefaultAsync(t => t.Id == session.TicketId, ct);
+            if (ticket is not null)
+            {
+                await _events.DispatchAsync(new ChatSessionAbandonedEvent(session, ticket), ct);
+            }
+        }
+
+        return abandoned;
+    }
+
+    /// <summary>
     /// Give a chat a new random visitor token (256 bits, base64url) and store
     /// only its SHA-256. The widget reaches the chat through this token alone,
     /// until it expires (<see cref="VisitorTokenLifetime"/> from now), as
@@ -385,6 +431,13 @@ public class ChatSessionService
 public record ChatSessionStartedEvent(ChatSession Session);
 public record ChatSessionAcceptedEvent(ChatSession Session, string AgentId);
 public record ChatSessionEndedEvent(ChatSession Session, string? CauserId);
+
+/// <summary>
+/// A chat nobody answered was ended by <see cref="ChatSessionService.AbandonUnansweredAsync"/>
+/// and its ticket continues by email. Sends the held-back new-ticket email; it has
+/// no webhook or trigger name of its own (webhooks receive <c>chat.ended</c>).
+/// </summary>
+public record ChatSessionAbandonedEvent(ChatSession Session, Ticket Ticket);
 
 /// <summary>A chat was handed to another agent and/or department (webhook and trigger name <c>chat.transferred</c>).</summary>
 public record ChatSessionTransferredEvent(ChatSession Session, string? FromAgentId, string? ToAgentId, int? ToDepartmentId);

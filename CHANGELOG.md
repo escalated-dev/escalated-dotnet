@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   success after migrating a temporary SQLite file. Check the configured database and
   run the update again if its tables are missing. Package maintainers can set
   `EscalatedScaffoldMigrations=true` when generating provider migrations.
+- End chats that wait 10 minutes without an agent, as the other backends do. The ticket
+  stays open, the visitor gets the new-ticket email that was held back during the chat,
+  and later replies are emailed. Before, an unanswered chat was only ended after 30 idle
+  minutes, its ticket was resolved, and nobody was emailed.
 - Save attachments from SES mail, both the message read from S3 and inline `content`.
   Only the text and HTML bodies were read before, so attachments were dropped. They are
   stored with the same limits as other inline attachments.
