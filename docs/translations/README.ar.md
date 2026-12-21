@@ -160,7 +160,11 @@
 ## البدء السريع
 
 ```bash
-dotnet add package Escalated
+# Not on NuGet yet: build the v0.2.18 release tag into a local package folder.
+git clone --branch v0.2.18 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
+dotnet pack escalated-dotnet/src/Escalated -c Release -o ./packages
+# Map Escalated to ./packages in nuget.config (see docs/getting-started.md), then:
+dotnet add package Escalated --version 0.2.18
 dotnet ef database update --context EscalatedDbContext
 ```
 

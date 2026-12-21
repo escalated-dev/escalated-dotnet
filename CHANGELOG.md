@@ -23,6 +23,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Save attachments from SES mail, both the message read from S3 and inline `content`.
   Only the text and HTML bodies were read before, so attachments were dropped. They are
   stored with the same limits as other inline attachments.
+- The getting started guide no longer says `dotnet ef database update` adopts a database
+  created with `EnsureCreated()`. Only `MigrateEscalatedDatabaseAsync()` does; run it once
+  before using the command line on such a database.
+
+### Changed
+
+- The README and getting started guide build the package from its GitHub release tag and
+  map `Escalated` to that local folder in `nuget.config`, because it is not on NuGet yet.
+
+### Removed
+
+- The public type `Escalated.Data.EscalatedDbContextFactory` is no longer in the package.
+  It was a design-time factory for the package's own migration scaffolding, and shipping it
+  made `dotnet ef` ignore the host's database (see the fix above). Code that called it should
+  resolve `EscalatedDbContext` from the host's services, or add its own
+  `IDesignTimeDbContextFactory<EscalatedDbContext>`.
 
 ## [0.2.18] - 2026-12-19
 
