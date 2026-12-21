@@ -33,6 +33,10 @@ namespace Escalated.Services.Email.Inbound;
 /// the raw MIME content when supplied. Missing content leaves the
 /// body empty — the router still resolves via threading metadata
 /// pulled from <c>commonHeaders</c> + <c>headers</c>.</para>
+///
+/// <para>Attachments in the raw MIME (the <c>content</c> field or the
+/// message read from S3) are returned inline, and the inbound service stores
+/// them with the same limits as any other inline attachment.</para>
 /// </summary>
 public class SESInboundParser : IInboundEmailParser
 {
@@ -157,7 +161,9 @@ public class SESInboundParser : IInboundEmailParser
         var verified = _signatures is not null && await _signatures.VerifyAsync(root, ct);
         var receipt = notification.TryGetProperty("receipt", out var receiptEl) ? receiptEl : default;
         var stored = await StoredMessageAsync(notification, receipt, root, verified, ct);
-        var (bodyText, bodyHtml) = ExtractBody(notification, stored);
+        var raw = RawMessage(notification, stored);
+        var (bodyText, bodyHtml) = ExtractBody(raw);
+        var attachments = raw is null ? new List<InboundAttachment>() : ExtractAttachments(raw);
 
         // The receipt verdicts are trusted only when Amazon's signature on the SNS
         // message checks out: anyone holding the webhook secret could otherwise
@@ -184,6 +190,7 @@ public class SESInboundParser : IInboundEmailParser
             InReplyTo = inReplyTo,
             References = references,
             Headers = headers,
+            Attachments = attachments,
             Authentication = authentication,
         };
     }
@@ -280,26 +287,77 @@ public class SESInboundParser : IInboundEmailParser
     }
 
     /// <summary>
-    /// Decode the base64 <c>content</c> field (populated when the
-    /// SES receipt rule is configured with action.type=SNS +
-    /// encoding=BASE64) and extract text/plain + text/html bodies.
-    /// Returns <c>(null, null)</c> when the field is absent,
-    /// malformed, or the MIME parse fails.
+    /// The raw MIME message: the object read from S3, or the base64
+    /// <c>content</c> field (populated when the SES receipt rule is
+    /// configured with action.type=SNS + encoding=BASE64). <c>null</c>
+    /// when neither is there or the field is not valid base64.
     /// </summary>
-    private static (string? Text, string? Html) ExtractBody(JsonElement notification, byte[]? stored)
+    private static byte[]? RawMessage(JsonElement notification, byte[]? stored)
     {
-        var contentB64 = TryGetString(notification, "content");
-        if (stored is null && string.IsNullOrEmpty(contentB64))
-        {
-            return (null, null);
-        }
+        if (stored is not null) return stored;
 
-        byte[] raw;
+        var contentB64 = TryGetString(notification, "content");
+        if (string.IsNullOrEmpty(contentB64)) return null;
+
         try
         {
-            raw = stored ?? Convert.FromBase64String(contentB64!);
+            return Convert.FromBase64String(contentB64);
         }
         catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The attachments in the raw MIME message, read as the IMAP poller reads
+    /// them (at most <see cref="MaxMimeParts"/> parts). The inbound service then
+    /// applies the same limits as to any other inline attachment
+    /// (<c>Attachments.MaxPerReply</c>, <c>Attachments.MaxSizeKb</c> and the
+    /// blocked extensions). A message MimeKit cannot read yields none; its body
+    /// still comes from <see cref="ExtractBody"/>.
+    /// </summary>
+    private static List<InboundAttachment> ExtractAttachments(byte[] raw)
+    {
+        var attachments = new List<InboundAttachment>();
+        try
+        {
+            using var input = new MemoryStream(raw, writable: false);
+            using var mail = MimeKit.MimeMessage.Load(input);
+            var count = 0;
+            foreach (var part in mail.BodyParts)
+            {
+                if (++count > MaxMimeParts) break;
+                if (!part.IsAttachment || part is not MimeKit.MimePart file || file.Content is null) continue;
+
+                using var content = new MemoryStream();
+                file.Content.DecodeTo(content);
+                attachments.Add(new InboundAttachment
+                {
+                    Name = file.FileName ?? "attachment",
+                    ContentType = file.ContentType.MimeType,
+                    Content = content.ToArray(),
+                    SizeBytes = content.Length,
+                });
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or MimeKit.ParseException or InvalidOperationException)
+        {
+            return new List<InboundAttachment>();
+        }
+
+        return attachments;
+    }
+
+    private const int MaxMimeParts = 100;
+
+    /// <summary>
+    /// Extract text/plain + text/html bodies from the raw MIME message.
+    /// Returns <c>(null, null)</c> when there is none or the MIME parse fails.
+    /// </summary>
+    private static (string? Text, string? Html) ExtractBody(byte[]? raw)
+    {
+        if (raw is null)
         {
             return (null, null);
         }
