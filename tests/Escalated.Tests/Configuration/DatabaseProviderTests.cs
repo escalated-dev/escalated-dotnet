@@ -44,22 +44,18 @@ public class DatabaseProviderTests
     [Fact]
     public void AnUnrecognisedProviderIsRefusedRatherThanDefaulted()
     {
-        // The fallback is the danger, not the typo. A misspelt provider that
-        // quietly became SQLite is exactly the silent-green this file exists to
-        // prevent.
-        var previous = Environment.GetEnvironmentVariable("ESCALATED_TEST_DATABASE");
+        var error = Assert.Throws<InvalidOperationException>(() => TestDatabase.ParseProvider("postgresql"));
+        Assert.Contains("postgresql", error.Message, StringComparison.Ordinal);
+    }
 
-        try
-        {
-            Environment.SetEnvironmentVariable("ESCALATED_TEST_DATABASE", "postgresql");
-
-            var error = Assert.Throws<InvalidOperationException>(() => TestDatabase.Provider);
-            Assert.Contains("postgresql", error.Message, StringComparison.Ordinal);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("ESCALATED_TEST_DATABASE", previous);
-        }
+    [Theory]
+    [InlineData(null, "sqlite")]
+    [InlineData("  ", "sqlite")]
+    [InlineData("sqlite", "sqlite")]
+    [InlineData("postgres", "postgres")]
+    public void ParsesProviderWithoutChangingTheTestHost(string? value, string expected)
+    {
+        Assert.Equal(expected, TestDatabase.ParseProvider(value));
     }
 
     /// <summary>

@@ -38,3 +38,7 @@ Inline content takes precedence. With no bucket or a different bucket, the
 adapter makes no S3 request and retains its previous behavior. For the configured
 bucket, a failed, incomplete, empty or oversized read (over 40 MiB) returns HTTP
 500 so SNS can retry before a ticket is created.
+
+Attachments in the stored message (and in inline `content`) are saved like any other
+inline attachment: at most `Attachments.MaxPerReply` files, none over
+`Attachments.MaxSizeKb`, and no blocked extensions.

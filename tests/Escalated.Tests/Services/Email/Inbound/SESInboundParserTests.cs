@@ -12,13 +12,14 @@ public class SESInboundParserTests
     private sealed class StoredParser(SnsSignatureVerifier verifier) : SESInboundParser(verifier)
     {
         public bool Partial { get; set; }
+        public string Stored { get; set; } = "Content-Type: text/plain\r\n\r\nHello";
         protected override Task<HttpResponseMessage> SendStorageRequestAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("https://s3.us-east-1.amazonaws.com/mail.example.org/mail/a%20%2Bb", request.RequestUri!.AbsoluteUri);
             Assert.Contains("Credential=testkey/", request.Headers.Authorization!.ToString());
             return Task.FromResult(new HttpResponseMessage(Partial ? System.Net.HttpStatusCode.PartialContent : System.Net.HttpStatusCode.OK)
             {
-                Content = new StringContent("Content-Type: text/plain\r\n\r\nHello")
+                Content = new StringContent(Stored)
             });
         }
     }
@@ -85,6 +86,88 @@ public class SESInboundParserTests
         {
             Environment.SetEnvironmentVariable(bucket, previous);
         }
+    }
+
+    private const string MixedMime =
+        "From: alice@example.com\r\n" +
+        "To: support@example.com\r\n" +
+        "Subject: Invoice\r\n" +
+        "Content-Type: multipart/mixed; boundary=\"mix\"\r\n" +
+        "\r\n" +
+        "--mix\r\n" +
+        "Content-Type: text/plain; charset=\"utf-8\"\r\n" +
+        "\r\n" +
+        "See the attached file\r\n" +
+        "--mix\r\n" +
+        "Content-Type: application/pdf; name=\"invoice.pdf\"\r\n" +
+        "Content-Disposition: attachment; filename=\"invoice.pdf\"\r\n" +
+        "Content-Transfer-Encoding: base64\r\n" +
+        "\r\n" +
+        "JVBERi0xLjQ=\r\n" +
+        "--mix--\r\n";
+
+    [Fact]
+    public async Task Parse_StoredMessage_ExtractsAttachments()
+    {
+        using var signer = new SnsTestSigner();
+        var parser = new StoredParser(signer.Verifier()) { Stored = MixedMime };
+        var envelope = Confirmation();
+        envelope["Type"] = "Notification";
+        envelope["Message"] = JsonSerializer.Serialize(new
+        {
+            mail = new { },
+            receipt = new { action = new { type = "S3", bucketName = "mail.example.org", objectKey = "mail/a +b" } }
+        });
+        var settings = new Dictionary<string, string>
+        {
+            ["ESCALATED_SES_TOPIC_ARN"] = envelope["TopicArn"],
+            ["ESCALATED_SES_S3_BUCKET"] = "mail.example.org",
+            ["ESCALATED_SES_S3_REGION"] = "us-east-1",
+            ["ESCALATED_SES_S3_KEY"] = "testkey",
+            ["ESCALATED_SES_S3_SECRET"] = "testsecret"
+        };
+        var previous = settings.Keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
+        try
+        {
+            foreach (var pair in settings)
+            {
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+
+            var message = await parser.ParseAsync(signer.Sign(envelope));
+
+            Assert.StartsWith("See the attached file", message.BodyText);
+            var file = Assert.Single(message.Attachments);
+            Assert.Equal("invoice.pdf", file.Name);
+            Assert.Equal("application/pdf", file.ContentType);
+            Assert.Equal("%PDF-1.4", Encoding.ASCII.GetString(file.Content!));
+            Assert.Equal(8, file.SizeBytes);
+        }
+        finally
+        {
+            foreach (var pair in previous)
+            {
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Parse_InlineContent_ExtractsAttachments()
+    {
+        var envelope = new
+        {
+            Type = "Notification",
+            Message = JsonSerializer.Serialize(new
+            {
+                mail = new { commonHeaders = new { from = new[] { "alice@example.com" }, subject = "Invoice" } },
+                content = Convert.ToBase64String(Encoding.UTF8.GetBytes(MixedMime)),
+            }),
+        };
+
+        var message = await _parser.ParseAsync(envelope);
+
+        Assert.Equal("invoice.pdf", Assert.Single(message.Attachments).Name);
     }
 
     [Fact]

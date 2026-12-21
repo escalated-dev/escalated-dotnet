@@ -28,24 +28,21 @@ public static class TestDatabase
     private static int schemaCounter;
 
     /// <summary>What the suite was asked to run against: "sqlite" or "postgres".</summary>
-    public static string Provider
+    public static string Provider => ParseProvider(Environment.GetEnvironmentVariable("ESCALATED_TEST_DATABASE"));
+
+    internal static string ParseProvider(string? provider)
     {
-        get
+        if (string.IsNullOrWhiteSpace(provider))
         {
-            var provider = Environment.GetEnvironmentVariable("ESCALATED_TEST_DATABASE");
-
-            if (string.IsNullOrWhiteSpace(provider))
-            {
-                return "sqlite";
-            }
-
-            return provider switch
-            {
-                "sqlite" or "postgres" => provider,
-                _ => throw new InvalidOperationException(
-                    $"ESCALATED_TEST_DATABASE must be sqlite or postgres; got \"{provider}\"."),
-            };
+            return "sqlite";
         }
+
+        return provider switch
+        {
+            "sqlite" or "postgres" => provider,
+            _ => throw new InvalidOperationException(
+                $"ESCALATED_TEST_DATABASE must be sqlite or postgres; got \"{provider}\"."),
+        };
     }
 
     /// <summary>Returns a context whose tables exist and are empty.</summary>
