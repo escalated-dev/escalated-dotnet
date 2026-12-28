@@ -109,6 +109,51 @@ public class TwoFactorService
         return RecoveryCodesOf(enrolment);
     }
 
+    /// <summary>
+    /// How users turn two-factor off themselves. A confirmed enrolment needs a valid code or
+    /// recovery code: false, with nothing removed, without one. A pending enrolment is removed
+    /// without a code.
+    /// </summary>
+    public async Task<bool> DisableWithCodeAsync(string userId, string? code, string? recoveryCode, CancellationToken ct = default)
+    {
+        // One transaction, so a code is not used up when the removal fails.
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+        // This update changes nothing. It locks the row on every provider: a pending setup may be
+        // confirmed at this moment.
+        await _db.TwoFactors.Where(t => t.UserId == userId)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.UpdatedAt, t => t.UpdatedAt), ct);
+        var enrolment = await EnrolmentAsync(userId, ct);
+        if (enrolment is not null)
+        {
+            // The context may already track the row as it was before the lock.
+            await _db.Entry(enrolment).ReloadAsync(ct);
+        }
+
+        if (enrolment?.IsConfirmed == true)
+        {
+            var passed = string.IsNullOrWhiteSpace(recoveryCode)
+                ? await VerifyAndConsumeAsync(enrolment, code, ct)
+                : await UseRecoveryCodeAsync(enrolment, recoveryCode, ct);
+            if (!passed)
+            {
+                return false;
+            }
+
+            await DisableAsync(userId, ct);
+        }
+        else
+        {
+            await _db.TwoFactors.Where(t => t.UserId == userId && t.ConfirmedAt == null).ExecuteDeleteAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Removes an enrolment without asking for a code; users go through <see cref="DisableWithCodeAsync"/>.
+    /// </summary>
     public async Task DisableAsync(string userId, CancellationToken ct = default)
     {
         await _db.TwoFactors.Where(t => t.UserId == userId).ExecuteDeleteAsync(ct);

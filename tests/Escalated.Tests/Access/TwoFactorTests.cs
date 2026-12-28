@@ -250,8 +250,157 @@ public class TwoFactorTests
         Assert.True(confirmed.GetProperty("props").GetProperty("enabled").GetBoolean());
         Assert.Equal(8, confirmed.GetProperty("props").GetProperty("flash").GetProperty("two_factor_confirmed").GetProperty("recovery_codes").GetArrayLength());
 
-        Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync("/support/admin/settings/two-factor/disable", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(DisablePath, new { code = NextCode(secret) })).StatusCode);
         Assert.False(await host.QueryAsync(db => db.TwoFactors.AnyAsync(t => t.UserId == "1")));
+    }
+
+    private const string EnrolmentPath = "/support/admin/settings/two-factor";
+    private const string DisablePath = EnrolmentPath + "/disable";
+
+    /// <summary>An enrolled agent who passed the challenge with a recovery code, so the next code is unused.</summary>
+    private static async Task<(Browser Agent, string Secret, IReadOnlyList<string> Codes)> PassedAsync(EscalatedTestHost host)
+    {
+        var agent = await StaffAsync(host, "1", admin: false);
+        using var scope = host.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<TwoFactorService>();
+        var setup = await service.SetupAsync("1", "1");
+        var secret = Regex.Match(setup.QrUri, "secret=([A-Z2-7]+)").Groups[1].Value;
+        Assert.NotNull(await service.ConfirmAsync("1", TwoFactorService.CodeAt(secret, DateTime.UtcNow)));
+        await agent.PostAsync("/support/two-factor/challenge", new { recovery_code = setup.RecoveryCodes[7] });
+        Assert.Equal(HttpStatusCode.OK, (await agent.GetAsync("/support/agent")).StatusCode);
+        return (agent, secret, setup.RecoveryCodes);
+    }
+
+    private static Task<bool> EnrolledAsync(EscalatedTestHost host) =>
+        host.QueryAsync(db => db.TwoFactors.AnyAsync(t => t.UserId == "1"));
+
+    private static async Task AssertRefusedAsync(EscalatedTestHost host, Browser agent, object body, string field, string message)
+    {
+        var response = await agent.PostAsync(DisablePath, body);
+        Assert.Equal(HttpStatusCode.SeeOther, response.StatusCode);
+        Assert.Equal(EnrolmentPath, response.Headers.Location!.ToString());
+        Assert.True(await EnrolledAsync(host));
+        var props = (await agent.PageAsync(EnrolmentPath)).GetProperty("props");
+        Assert.True(props.GetProperty("disable_requires_code").GetBoolean());
+        Assert.Equal(message, props.GetProperty("errors").GetProperty(field).GetString());
+    }
+
+    [Fact]
+    public async Task On_DisablingWithoutAValidCodeIsRefused()
+    {
+        await using var host = await StartAsync(on: true);
+        var (agent, _, _) = await PassedAsync(host);
+        await AssertRefusedAsync(host, agent, new { }, "code", "The code field is required when recovery code is not present.");
+        await AssertRefusedAsync(host, agent, new { code = "000000" }, "code",
+            "That code is not valid. If you have just used it, wait for the next one.");
+        await AssertRefusedAsync(host, agent, new { recovery_code = "AAAAAAAA-AAAAAAAA" }, "recovery_code", "That recovery code is not valid.");
+    }
+
+    [Fact]
+    public async Task On_DisablingWithACodeThatIsNotAStringIsRefused()
+    {
+        await using var host = await StartAsync(on: true);
+        var (agent, _, _) = await PassedAsync(host);
+        await AssertRefusedAsync(host, agent, new { code = 123456 }, "code", "The code field must be a string.");
+        await AssertRefusedAsync(host, agent, new { code = new { a = "b" } }, "code", "The code field must be a string.");
+        await AssertRefusedAsync(host, agent, new { recovery_code = new[] { "x" } }, "recovery_code", "The recovery code field must be a string.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task On_DisablingWithAValidCodeRemovesTheEnrolment(bool recovery)
+    {
+        await using var host = await StartAsync(on: true);
+        var (agent, secret, codes) = await PassedAsync(host);
+        object body = recovery ? new { recovery_code = codes[0] } : new { code = NextCode(secret) };
+        Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(DisablePath, body)).StatusCode);
+        Assert.False(await EnrolledAsync(host));
+        var flash = (await agent.PageAsync(EnrolmentPath)).GetProperty("props").GetProperty("flash");
+        Assert.Equal("Two-factor authentication disabled.", flash.GetProperty("success").GetString());
+    }
+
+    [Fact]
+    public async Task On_DisablingWithAUsedCodeIsRefused()
+    {
+        await using var host = await StartAsync(on: true);
+        var (agent, secret, codes) = await PassedAsync(host);
+        var code = NextCode(secret);
+        await agent.PostAsync("/support/two-factor/challenge", new { code });
+        await AssertRefusedAsync(host, agent, new { code }, "code",
+            "That code is not valid. If you have just used it, wait for the next one.");
+        await AssertRefusedAsync(host, agent, new { recovery_code = codes[7] }, "recovery_code", "That recovery code is not valid.");
+    }
+
+    [Fact]
+    public async Task On_APendingSetupIsRemovedWithoutACode()
+    {
+        await using var host = await StartAsync(on: true);
+        var agent = await StaffAsync(host, "1", admin: false);
+        await agent.PostAsync(EnrolmentPath + "/setup", new { });
+        Assert.True(await EnrolledAsync(host));
+
+        // The second time there is nothing left to remove.
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(DisablePath, new { })).StatusCode);
+            Assert.False(await EnrolledAsync(host));
+        }
+    }
+
+    [Fact]
+    public async Task On_DisablingSharesTheChallengeLimit()
+    {
+        await using var host = await StartAsync(on: true);
+        var (agent, secret, _) = await PassedAsync(host); // the first attempt
+        for (var i = 2; i <= 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(DisablePath, new { code = "000000" })).StatusCode);
+        }
+
+        foreach (var path in new[] { DisablePath, "/support/two-factor/challenge" })
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await agent.PostAsync(path, new { code = NextCode(secret) })).StatusCode);
+        }
+
+        Assert.True(await EnrolledAsync(host));
+    }
+
+    [Fact]
+    public async Task AFailedDisableKeepsTheCode()
+    {
+        await using var host = await StartAsync(on: true);
+        var (_, secret, _) = await PassedAsync(host);
+        var code = NextCode(secret);
+
+        // A row that refers to the enrolment makes the delete fail.
+        await host.SeedAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("CREATE TABLE keeps_enrolment (id INTEGER REFERENCES escalated_two_factors (\"Id\"))");
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO keeps_enrolment SELECT \"Id\" FROM escalated_two_factors");
+        });
+        using (var scope = host.Services.CreateScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<TwoFactorService>();
+            await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => service.DisableWithCodeAsync("1", code, null));
+        }
+
+        await host.SeedAsync(db => db.Database.ExecuteSqlRawAsync("DROP TABLE keeps_enrolment"));
+        using var again = host.Services.CreateScope();
+        Assert.True(await again.ServiceProvider.GetRequiredService<TwoFactorService>().DisableWithCodeAsync("1", code, null));
+    }
+
+    [Fact]
+    public async Task On_ASetupConfirmedMeanwhileNeedsACode()
+    {
+        await using var host = await StartAsync(on: true);
+        using var scope = host.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<TwoFactorService>();
+        await service.SetupAsync("1", "1"); // tracked as pending by this scope
+        await host.SeedAsync(db => db.TwoFactors.ExecuteUpdateAsync(set => set.SetProperty(t => t.ConfirmedAt, DateTime.UtcNow)));
+
+        Assert.False(await service.DisableWithCodeAsync("1", null, null));
+        Assert.True(await EnrolledAsync(host));
     }
 
     [Fact]
