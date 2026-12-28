@@ -126,10 +126,18 @@ public class TwoFactorPageController : ControllerBase
             input.Json(field) is { ValueKind: not (JsonValueKind.String or JsonValueKind.Null) });
         var code = notString is null ? input.String("code") : null;
         var recovery = notString is null ? input.String("recovery_code") : null;
+        var tooLong = TooLong(code, recovery);
+        if (tooLong is not null)
+        {
+            // Not checked, but a pending setup is still removed.
+            code = recovery = null;
+        }
+
         if (!await _twoFactor.DisableWithCodeAsync(userId, code, recovery, ct))
         {
             var (field, message) = (notString, code, recovery) switch
             {
+                _ when tooLong is not null => (tooLong, "The value is too long."),
                 ({ } name, _, _) => (name, $"The {name.Replace('_', ' ')} field must be a string."),
                 (_, null, null) => ("code", "The code field is required when recovery code is not present."),
                 (_, _, null) => ("code", "That code is not valid. If you have just used it, wait for the next one."),
@@ -188,9 +196,9 @@ public class TwoFactorPageController : ControllerBase
         }
 
         var usingRecovery = !string.IsNullOrWhiteSpace(recovery);
-        if (usingRecovery ? recovery!.Length > 64 : code!.Length > 16)
+        if (TooLong(code, recovery) is { } tooLong)
         {
-            return Invalid(usingRecovery ? "recovery_code" : "code", "The value is too long.");
+            return Invalid(tooLong, "The value is too long.");
         }
 
         var passed = usingRecovery
@@ -209,6 +217,12 @@ public class TwoFactorPageController : ControllerBase
     }
 
     private const int StatusCodes429 = 429;
+
+    /// <summary>The field that would be checked, when its value is longer than any code; else null.</summary>
+    private static string? TooLong(string? code, string? recovery) =>
+        string.IsNullOrWhiteSpace(recovery)
+            ? code?.Length > 16 ? "code" : null
+            : recovery.Length > 64 ? "recovery_code" : null;
 
     private StatusCodeResult TooManyAttempts()
     {

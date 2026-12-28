@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Turning two-factor off needs an authenticator or recovery code. It shares the
   challenge's limit of 5 attempts a minute. An unfinished setup is still removed without
   a code, and `TwoFactorService.ResetAsync` still resets an enrolment after a lost device.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
 
 ### Upgrading
 
