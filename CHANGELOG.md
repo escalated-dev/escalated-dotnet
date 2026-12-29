@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-29
+
 ### Security
 
 - The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
+- Turning two-factor off needs an authenticator or recovery code. It shares the
+  challenge's limit of 5 attempts a minute. An unfinished setup is still removed without
+  a code, and `TwoFactorService.ResetAsync` still resets an enrolment after a lost device.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
 
 ### Fixed
 
@@ -43,13 +49,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made `dotnet ef` ignore the host's database (see the fix above). Code that called it should
   resolve `EscalatedDbContext` from the host's services, or add its own
   `IDesignTimeDbContextFactory<EscalatedDbContext>`.
-
-### Security
-
-- Turning two-factor off needs an authenticator or recovery code. It shares the
-  challenge's limit of 5 attempts a minute. An unfinished setup is still removed without
-  a code, and `TwoFactorService.ResetAsync` still resets an enrolment after a lost device.
-- A recovery code can be used only once, also by two sign-ins at the same moment.
 
 ### Upgrading
 

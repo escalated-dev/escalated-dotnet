@@ -15,7 +15,7 @@
 The package is not on NuGet yet. Build it from the release tag into a local folder:
 
 ```bash
-git clone --branch v0.2.18 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
+git clone --branch v0.2.19 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
 dotnet pack escalated-dotnet/src/Escalated -c Release -o ./packages
 ```
 
@@ -41,7 +41,7 @@ never used in its place:
 ```
 
 ```bash
-dotnet add package Escalated --version 0.2.18
+dotnet add package Escalated --version 0.2.19
 ```
 
 Once the package is published on NuGet, `dotnet add package Escalated` is all you need
