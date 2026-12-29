@@ -44,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resolve `EscalatedDbContext` from the host's services, or add its own
   `IDesignTimeDbContextFactory<EscalatedDbContext>`.
 
+### Security
+
+- Turning two-factor off needs an authenticator or recovery code. It shares the
+  challenge's limit of 5 attempts a minute. An unfinished setup is still removed without
+  a code, and `TwoFactorService.ResetAsync` still resets an enrolment after a lost device.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
+
+### Upgrading
+
+- Update the published UI assets together with this version. Older ones do not ask for the
+  code that turning two-factor off now needs.
+
 ## [0.2.18] - 2026-12-19
 
 ### Added
