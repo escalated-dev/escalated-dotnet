@@ -160,7 +160,7 @@
 
 ## Quick start
 
-The shared agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
+The shared agent and admin pages require `@escalated-dev/escalated` 0.12.16 or later.
 
 ```bash
 # Not on NuGet yet: build the v0.2.18 release tag into a local package folder.
