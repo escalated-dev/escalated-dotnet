@@ -496,4 +496,67 @@ public class RolesPermissionsTests
         Assert.Equal(("After", "sending", 1), (saved.Subject, saved.Status, saved.SummaryTotal));
         Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
     }
+
+    /// <summary>Runs something once, before the next transaction starts.</summary>
+    private sealed class BeforeTransaction : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        public Func<Task>? Then { get; set; }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbTransaction>> TransactionStartingAsync(
+            System.Data.Common.DbConnection connection, Microsoft.EntityFrameworkCore.Diagnostics.TransactionStartingEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbTransaction> result, CancellationToken ct = default)
+        {
+            var then = Then;
+            Then = null;
+            if (then is not null) await then();
+            return result;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADueNewsletterIsPlannedOnce_AlsoWhenSomeoneSendsItAtThatMoment(bool sentMeanwhile)
+    {
+        var race = new BeforeTransaction();
+        await using var host = await EscalatedTestHost.StartAsync(options => options.EnableNewsletters = true, services =>
+        {
+            var options = services.Last(d => d.ServiceType == typeof(DbContextOptions<EscalatedDbContext>)).ImplementationFactory!;
+            services.AddScoped(sp => new DbContextOptionsBuilder<EscalatedDbContext>((DbContextOptions<EscalatedDbContext>)options(sp))
+                .AddInterceptors(race).Options);
+        });
+        await host.SeedAsync(async db =>
+        {
+            var target = new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" };
+            var contact = new Contact { Email = "reader@example.com" };
+            db.AddRange(target, contact);
+            await db.SaveChangesAsync();
+            db.AddRange(new Escalated.Models.Newsletter.NewsletterListMember { ListId = target.Id, ContactId = contact.Id },
+                new Escalated.Models.Newsletter.Newsletter
+                {
+                    Subject = "News",
+                    FromEmail = "news@example.com",
+                    TargetListId = target.Id,
+                    BodyMarkdown = "Hi",
+                    Status = "scheduled",
+                    ScheduledAt = DateTime.UtcNow.AddMinutes(-1),
+                });
+            await db.SaveChangesAsync();
+        });
+        if (sentMeanwhile)
+        {
+            race.Then = () => SendAsync();
+            async Task SendAsync()
+            {
+                using var scope = host.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<EscalatedDbContext>();
+                await scope.ServiceProvider.GetRequiredService<Escalated.Services.Newsletter.NewsletterPlanner>().PlanAsync(await db.Newsletters.SingleAsync());
+            }
+        }
+
+        await new Escalated.Services.Newsletter.NewsletterDispatchWorker(host.Services,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Escalated.Services.Newsletter.NewsletterDispatchWorker>.Instance).TickAsync();
+
+        Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
+    }
 }

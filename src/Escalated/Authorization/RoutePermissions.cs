@@ -88,8 +88,12 @@ public static partial class RoutePermissions
             return false;
         }
 
-        return StaffPrefixes.Any(prefix => template == prefix || template.StartsWith(prefix + "/", StringComparison.Ordinal));
+        return StaffPrefixes.Any(prefix => Under(template, prefix));
     }
+
+    /// <summary>Whether the template is the prefix or below it: <c>/a/b</c> is not above <c>/a/b-c</c>.</summary>
+    internal static bool Under(string template, string prefix) =>
+        template == prefix || template.StartsWith(prefix + "/", StringComparison.Ordinal);
 
     /// <summary>The slugs a route needs before looking at the body, or null when it is unmapped.</summary>
     public static List<string>? Mapped(string method, string template)

@@ -274,6 +274,7 @@ public class DataRetentionServiceTests
     private sealed class FailingOnce : IAttachmentStorage
     {
         public bool Fail = true;
+        public StringComparison? PathComparison { get; init; }
         public List<string> Deleted { get; } = new();
         public string Name => "local";
 
@@ -390,5 +391,33 @@ public class DataRetentionServiceTests
         await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
 
         Assert.Equal(new[] { "Report.pdf", "report.pdf" }, storage.Deleted.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(StringComparison.Ordinal, 1, 1)] // two files
+    [InlineData(StringComparison.OrdinalIgnoreCase, 0, 1)] // one file, still used
+    [InlineData(null, 0, 2)] // unknown: kept, and the row to try again
+    public async Task AFileIsKeptWhileAnotherAttachmentMayUseItByAnotherCase(StringComparison? comparison, int deleted, int rows)
+    {
+        await using var db = TestHelpers.CreateDb();
+        await new SettingsService(db).SetAsync("retention_attachments", "1_year");
+        db.Attachments.AddRange(
+            new Attachment { AttachableType = "ticket", AttachableId = 1, Filename = "f", Path = "Report.pdf", CreatedAt = Now.AddYears(-2) },
+            new Attachment { AttachableType = "ticket", AttachableId = 1, Filename = "f", Path = "report.pdf", CreatedAt = Now });
+        await db.SaveChangesAsync();
+        var storage = new FailingOnce { Fail = false, PathComparison = comparison };
+
+        await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
+
+        Assert.Equal(deleted, storage.Deleted.Count);
+        Assert.Equal(rows, await db.Attachments.IgnoreQueryFilters().CountAsync());
+    }
+
+    [Fact]
+    public async Task LocalStorage_DeletesBelowAFilesystemRoot()
+    {
+        var file = Path.GetTempFileName();
+        Assert.True(await new LocalFileAttachmentStorage(Path.GetPathRoot(file)!).DeleteAsync(file));
+        Assert.False(File.Exists(file));
     }
 }

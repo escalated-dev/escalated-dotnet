@@ -598,4 +598,32 @@ public class TwoFactorTests
     {
         public HttpContext? HttpContext { get; set; }
     }
+
+    [Theory]
+    [InlineData("admin/newsletters-archive")]
+    [InlineData("support/administrators")]
+    [InlineData("support/api/plugins-list")]
+    public async Task AHostsRouteThatOnlyBeginsLikeAGuardedOneIsNotChallenged(string template)
+    {
+        await using var host = await StartAsync(on: true);
+        await EnrolAsync(host, "1");
+        using var scope = host.Services.CreateScope();
+        var http = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider,
+            User = new(new System.Security.Claims.ClaimsIdentity(new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "1") }, "host")),
+        };
+        var action = new Microsoft.AspNetCore.Mvc.ActionContext(http, new(), new() { AttributeRouteInfo = new() { Template = template } });
+        var context = new Microsoft.AspNetCore.Mvc.Filters.ResourceExecutingContext(action,
+            new List<Microsoft.AspNetCore.Mvc.Filters.IFilterMetadata>(), new List<Microsoft.AspNetCore.Mvc.ModelBinding.IValueProviderFactory>());
+        var reached = false;
+
+        await ActivatorUtilities.CreateInstance<RequireTwoFactorFilter>(scope.ServiceProvider).OnResourceExecutionAsync(context, () =>
+        {
+            reached = true;
+            return Task.FromResult(new Microsoft.AspNetCore.Mvc.Filters.ResourceExecutedContext(action, new List<Microsoft.AspNetCore.Mvc.Filters.IFilterMetadata>()));
+        });
+
+        Assert.True(reached);
+    }
 }

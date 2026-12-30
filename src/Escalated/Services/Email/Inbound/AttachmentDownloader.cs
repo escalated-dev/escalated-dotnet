@@ -296,4 +296,11 @@ public interface IAttachmentStorage
     /// the attachment's row and tries again on its next run.
     /// </summary>
     Task<bool> DeleteAsync(string path, CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
+    /// Whether two paths that differ only in case are two files (<see cref="StringComparison.Ordinal"/>)
+    /// or one (<see cref="StringComparison.OrdinalIgnoreCase"/>). Null when unknown: data retention then
+    /// keeps a file, and its attachment's row, while another attachment has such a path.
+    /// </summary>
+    StringComparison? PathComparison => null;
 }

@@ -186,21 +186,43 @@ public class DataRetentionService
 
             // Which rows use the batch's files, in one query. Only files this storage wrote.
             var disk = _storage?.Name;
-            var files = batch.Where(a => disk is not null && a.Disk == disk && a.Path.Length > 0).GroupBy(a => a.Path).ToList();
-            var paths = files.Select(f => f.Key).ToList();
-            var users = paths.Count == 0 ? null : (await _db.Attachments.IgnoreQueryFilters().AsNoTracking()
-                .Where(a => a.Disk == disk && paths.Contains(a.Path)).Select(a => new { a.Id, a.Path }).ToListAsync(ct))
-                .ToLookup(a => a.Path, a => a.Id);
+            // Paths that differ in case are other files only when the storage says so.
+            var exact = _storage?.PathComparison == StringComparison.Ordinal;
+            var comparer = exact ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            var files = batch.Where(a => disk is not null && a.Disk == disk && a.Path.Length > 0).GroupBy(a => a.Path, comparer).ToList();
+            var paths = files.SelectMany(f => f.Select(a => a.Path)).Distinct().ToList();
+            var lowered = exact ? new List<string>() : paths.Select(p => p.ToLowerInvariant()).Distinct().ToList();
+            var stored = _db.Attachments.IgnoreQueryFilters().AsNoTracking().Where(a => a.Disk == disk);
+            stored = exact
+                ? stored.Where(a => paths.Contains(a.Path))
+                : stored.Where(a => paths.Contains(a.Path) || lowered.Contains(a.Path.ToLower()));
+            var users = paths.Count == 0 ? null
+                : (await stored.Select(a => new { a.Id, a.Path }).ToListAsync(ct)).ToLookup(a => a.Path, comparer);
 
             var kept = new HashSet<int>();
             foreach (var file in files)
             {
                 var rows = file.Select(a => a.Id).ToHashSet();
-                if (users![file.Key].Any(id => !rows.Contains(id))) continue;
+                var others = users![file.Key].Where(a => !rows.Contains(a.Id)).Select(a => a.Path).ToHashSet();
+                if (others.Count > 0)
+                {
+                    if (_storage!.PathComparison is not null) continue;
+
+                    // Unknown whether these are the same file: neither delete it nor lose track of it.
+                    var unclear = file.Where(a => !others.Contains(a.Path)).Select(a => a.Id).ToList();
+                    if (unclear.Count > 0)
+                    {
+                        _logger?.LogWarning("Attachment {AttachmentId}: the file was not deleted, another attachment's path differs only in case. "
+                            + "Set PathComparison on the attachment storage.", unclear[0]);
+                        kept.UnionWith(unclear);
+                    }
+
+                    continue;
+                }
 
                 try
                 {
-                    await _storage!.DeleteAsync(file.Key, ct);
+                    foreach (var path in file.Select(a => a.Path).Distinct()) await _storage!.DeleteAsync(path, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

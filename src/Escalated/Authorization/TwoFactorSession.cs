@@ -150,7 +150,7 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
         var template = RoutePermissions.Template(context.ActionDescriptor, _options.Value.RoutePrefix);
         var http = context.HttpContext;
         var userId = EscalatedUser.ResolveId(http.User, _options.Value);
-        if (template is null || userId is null || !Guarded.Any(prefix => template.StartsWith(prefix, StringComparison.Ordinal)))
+        if (template is null || userId is null || !Guarded.Any(prefix => RoutePermissions.Under(template, prefix)))
         {
             await next();
             return;
@@ -158,13 +158,13 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
 
         var root = "/" + _options.Value.RoutePrefix.Trim('/');
         // Only scripts call a plugin endpoint: they are told, never redirected.
-        var script = template.StartsWith(PluginEndpoints, StringComparison.Ordinal);
+        var script = RoutePermissions.Under(template, PluginEndpoints);
         switch (await TwoFactorSession.PendingAsync(http, _twoFactor, userId, http.RequestAborted))
         {
             case "challenge":
                 Deny(context, root + "/two-factor/challenge", "Two-factor authentication is required.", script);
                 return;
-            case "enrol" when !template.StartsWith("/P/admin/settings/two-factor", StringComparison.Ordinal):
+            case "enrol" when !RoutePermissions.Under(template, "/P/admin/settings/two-factor"):
                 Deny(context, root + "/admin/settings/two-factor", "Set up two-factor authentication to continue.", script);
                 return;
         }

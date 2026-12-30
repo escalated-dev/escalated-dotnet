@@ -133,7 +133,20 @@ public class ChatSessionService
         // Two agents may both have read it as waiting: only the one whose update still finds it so gets
         // the chat. The ticket is assigned with it or not at all. Through the execution strategy, so
         // hosts that retry transient failures can use it.
-        await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => ClaimAsync(session, agentId, token), ct);
+        try
+        {
+            await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => ClaimAsync(session, agentId, token), ct);
+        }
+        catch
+        {
+            // Rolled back: forget the assignment, or the next save on this context would make it.
+            // Read again when next needed, so this works without the database too.
+            _db.Entry(session).State = EntityState.Detached;
+            foreach (var entry in _db.ChangeTracker.Entries<Ticket>().Where(e => e.Entity.Id == session.TicketId).ToList())
+                entry.State = EntityState.Detached;
+            throw;
+        }
+
         _db.ChangeTracker.AcceptAllChanges();
 
         await _events.DispatchAsync(new ChatSessionAcceptedEvent(session, agentId), ct);

@@ -223,4 +223,49 @@ public class ChatSessionServiceTests
         Assert.Equal(("active", "1"), (accepted.Status, accepted.AgentId));
         Assert.Equal("ended", (await other.ChatSessions.AsNoTracking().SingleAsync()).Status);
     }
+
+    [Fact]
+    public async Task AcceptAsync_ALostRetryLeavesNoAssignmentBehind()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var plain = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(plain);
+        await using var other = new EscalatedDbContext(plain.Options);
+        lease.CreateTables(other);
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var rolledBack = new AfterRollback();
+        await using var db = new EscalatedDbContext(new DbContextOptionsBuilder<EscalatedDbContext>(plain.Options)
+            .UseRetries(failure).AddInterceptors(rolledBack).Options);
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        failure.Armed = true;
+        rolledBack.Then = async () =>
+        {
+            await other.ChatSessions.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "active").SetProperty(c => c.AgentId, "2"));
+            await other.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.AssignedTo, "2"));
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "1"));
+        await db.SaveChangesAsync();
+
+        Assert.Equal("2", (await other.Tickets.AsNoTracking().SingleAsync()).AssignedTo);
+        Assert.Equal("2", (await db.ChatSessions.SingleAsync()).AgentId);
+    }
+
+    /// <summary>Runs something before the second transaction, when the first is gone.</summary>
+    private sealed class AfterRollback : DbTransactionInterceptor
+    {
+        private int _started;
+
+        public Func<Task>? Then { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
+            TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken ct = default)
+        {
+            if (Then is not null && ++_started == 2) await Then();
+            return result;
+        }
+    }
 }

@@ -19,6 +19,10 @@ public class LocalFileAttachmentStorage : IAttachmentStorage
 
     public string Root { get; }
 
+    /// <summary>Unknown on macOS, where it depends on the volume.</summary>
+    public StringComparison? PathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : OperatingSystem.IsLinux() ? StringComparison.Ordinal : null;
+
     public LocalFileAttachmentStorage(string root)
     {
         if (string.IsNullOrWhiteSpace(root))
@@ -54,7 +58,9 @@ public class LocalFileAttachmentStorage : IAttachmentStorage
     /// <summary>Deletes a stored file. Only inside <see cref="Root"/>; any other path is left alone.</summary>
     public Task<bool> DeleteAsync(string path, CancellationToken ct = default)
     {
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Root)) + Path.DirectorySeparatorChar;
+        var root = Path.GetFullPath(Root);
+        // A drive's root, or /, ends with the separator already.
+        if (!Path.EndsInDirectorySeparator(root)) root += Path.DirectorySeparatorChar;
         var full = Path.GetFullPath(path);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!full.StartsWith(root, comparison)) return Task.FromResult(false);

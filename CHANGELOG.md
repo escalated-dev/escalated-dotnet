@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Data retention deletes attachment files with their rows, unless another attachment uses the
   same file, and clears the logged text of the emails of a deleted ticket. If you have your own
   `IAttachmentStorage`, implement `DeleteAsync`; until then its files stay where they are.
+  Also set `PathComparison` there: without it, a file is kept while another attachment's path
+  differs from it only in upper and lower case.
+- Run the new `AttachmentFileIndex` migration (SQLite and PostgreSQL; there is none for SQL Server).
+  It makes the search for attachments that share a file faster.
+- A scheduled newsletter that is sent by hand at the moment it falls due goes out once.
 - Only one agent gets a waiting chat when two accept it at the same moment.
 
 ## [0.2.20] - 2026-12-30

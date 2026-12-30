@@ -194,6 +194,13 @@ public class InboundEmailService
         attempt.ReplyId = prior.ReplyId;
         attempt.RejectionReason = prior.RejectionReason;
         attempt.InternalNote = prior.InternalNote;
+        // The receipt of a purged ticket: its text was cleared, so the copy's is not kept either.
+        if (prior.TicketId is null && (prior.FromEmail.Length == 0 || prior.Status is "created" or "replied"))
+        {
+            attempt.FromEmail = string.Empty;
+            attempt.FromName = attempt.ToEmail = attempt.Subject = attempt.BodyText = attempt.BodyHtml = null;
+        }
+
         await _db.SaveChangesAsync(ct);
         return new ProcessResult
         {
