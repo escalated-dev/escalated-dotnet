@@ -4,8 +4,10 @@ using Escalated.Enums;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Services.Email.Inbound;
+using Escalated.Tests.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Escalated.Tests.Services;
@@ -436,5 +438,28 @@ public class DataRetentionServiceTests
         await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
 
         Assert.Equal(new[] { "\u00e4_own.pdf" }, storage.Deleted);
+    }
+
+    [Fact]
+    public async Task WithoutAWritableAttachmentFolder_TheSettingsPageAndTheRestOfThePurgeWork()
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options => options.Ui.Enabled = true,
+            services => services.AddSingleton<IAttachmentStorage>(_ => throw new UnauthorizedAccessException("read-only")));
+        await host.GrantRoleAsync("admin", "escalated-admin");
+        await host.SeedAsync(async db =>
+        {
+            db.GuestVerifications.Add(new GuestVerification { Id = "expired", ExpiresAt = Now.AddDays(-1) });
+            await db.SaveChangesAsync();
+            await TicketAsync(db, "STALE", TicketStatus.Closed, Now.AddYears(-2), deletedAt: Now.AddDays(-31));
+        });
+
+        using var page = await host.ClientFor("admin").SendAsync(InertiaTestSupport.Visit(HttpMethod.Get, "/support/admin/settings/data-retention"));
+        Assert.Equal(System.Net.HttpStatusCode.OK, page.StatusCode);
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<DataRetentionService>().PurgeExpiredAsync(now: Now);
+
+        Assert.Equal(0, await host.QueryAsync(db => db.GuestVerifications.CountAsync()));
+        // Kept, to delete them with their files once the storage can be opened.
+        Assert.Equal(2, await host.QueryAsync(db => db.Attachments.IgnoreQueryFilters().CountAsync()));
     }
 }

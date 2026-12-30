@@ -261,6 +261,24 @@ public class NewsletterDispatcherTests
         Assert.Equal(1, (await db.Newsletters.AsNoTracking().SingleAsync()).SummarySent);
     }
 
+    [Fact]
+    public async Task DispatchBatchAsync_RecordsTheMailInTheCallersTransaction()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await SeedPendingDeliveriesAsync(db, count: 2);
+        var sender = new RecordingNewsletterEmailSender();
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), sender).DispatchBatchAsync();
+            await transaction.CommitAsync();
+        }
+
+        Assert.Equal(2, sender.SentDeliveryIds.Count);
+        Assert.Equal(2, await db.NewsletterDeliveries.CountAsync(d => d.Status == "sent"));
+        Assert.Equal(2, (await db.Newsletters.AsNoTracking().SingleAsync()).SummarySent);
+    }
+
     private static async Task SeedPendingDeliveriesAsync(EscalatedDbContext db, int count)
     {
         var list = new NewsletterList { Name = "Bulk", Kind = "static" };

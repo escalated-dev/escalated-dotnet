@@ -156,6 +156,12 @@ public class ChatSessionService
         return session;
     }
 
+    /// <summary>The chat was no longer waiting when it was to be claimed.</summary>
+    private sealed class ChatTakenException : InvalidOperationException
+    {
+        public ChatTakenException() : base("Chat session is not in a waiting state.") { }
+    }
+
     private async Task ClaimAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
     {
         if (_db.Database.CurrentTransaction is not { } outer)
@@ -189,8 +195,7 @@ public class ChatSessionService
                 .SetProperty(c => c.AgentId, agentId)
                 .SetProperty(c => c.AcceptedAt, now)
                 .SetProperty(c => c.UpdatedAt, now), ct);
-        if (claimed == 0)
-            throw new InvalidOperationException("Chat session is not in a waiting state.");
+        if (claimed == 0) throw new ChatTakenException();
 
         // Assign the ticket to the agent
         var ticket = await _db.Tickets.FirstOrDefaultAsync(ticket => ticket.Id == session.TicketId, ct);
@@ -286,7 +291,16 @@ public class ChatSessionService
             var route = await _routing.ResolveAsync(toDepartmentId, ct);
             if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.AgentCanViewAsync(route.AgentId, ticket.Id, ct)))
             {
-                session = await AcceptAsync(session.Id, route.AgentId, ct);
+                try
+                {
+                    session = await AcceptAsync(session.Id, route.AgentId, ct);
+                }
+                catch (ChatTakenException)
+                {
+                    // Someone took it from the queue first. The transfer itself is done: answer with the chat as it is now.
+                    if (await FindByIdAsync(session.Id, ct) is not { } current) throw;
+                    session = current;
+                }
             }
         }
 

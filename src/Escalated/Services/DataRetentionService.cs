@@ -55,11 +55,18 @@ public class DataRetentionService
 
     private readonly EscalatedDbContext _db;
     private readonly SettingsService _settings;
-    private readonly IAttachmentStorage? _storage;
+    private readonly Lazy<IAttachmentStorage?> _storage;
     private readonly ILogger<DataRetentionService>? _logger;
 
     public DataRetentionService(EscalatedDbContext db, SettingsService settings, IAttachmentStorage? storage = null,
         ILogger<DataRetentionService>? logger = null)
+        : this(db, settings, new Lazy<IAttachmentStorage?>(storage), logger)
+    {
+    }
+
+    /// <summary>Opens the storage only when a purge has files to delete: the local one creates its folder.</summary>
+    internal DataRetentionService(EscalatedDbContext db, SettingsService settings, Lazy<IAttachmentStorage?> storage,
+        ILogger<DataRetentionService>? logger)
     {
         _db = db;
         _settings = settings;
@@ -185,10 +192,21 @@ public class DataRetentionService
 
             last = batch[^1].Id;
 
+            IAttachmentStorage? storage = null;
+            try
+            {
+                if (batch.Any(a => a.Path.Length > 0)) storage = _storage.Value;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "The attachment storage could not be opened. Attachments are kept for the next run.");
+                return removed;
+            }
+
             // Which rows use the batch's files, in one query. Only files this storage wrote.
-            var disk = _storage?.Name;
+            var disk = storage?.Name;
             // Paths that differ in case are other files only when the storage says so.
-            var exact = _storage?.PathComparison == StringComparison.Ordinal;
+            var exact = storage?.PathComparison == StringComparison.Ordinal;
             var comparer = exact ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
             var files = batch.Where(a => disk is not null && a.Disk == disk && a.Path.Length > 0).GroupBy(a => a.Path, comparer).ToList();
             var paths = files.SelectMany(f => f.Select(a => a.Path)).Distinct().ToList();
@@ -212,7 +230,7 @@ public class DataRetentionService
                 var others = users![file.Key].Where(a => !rows.Contains(a.Id)).Select(a => a.Path).ToHashSet();
                 if (others.Count > 0)
                 {
-                    if (_storage!.PathComparison is not null) continue;
+                    if (storage!.PathComparison is not null) continue;
 
                     // Unknown whether these are the same file: neither delete it nor lose track of it.
                     var unclear = file.Where(a => !others.Contains(a.Path)).Select(a => a.Id).ToList();
@@ -228,7 +246,7 @@ public class DataRetentionService
 
                 try
                 {
-                    foreach (var path in file.Select(a => a.Path).Distinct()) await _storage!.DeleteAsync(path, ct);
+                    foreach (var path in file.Select(a => a.Path).Distinct()) await storage!.DeleteAsync(path, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

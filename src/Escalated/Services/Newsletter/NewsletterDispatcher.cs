@@ -1,3 +1,4 @@
+using System.Transactions;
 using Escalated.Configuration;
 using Escalated.Data;
 using Escalated.Models.Newsletter;
@@ -133,20 +134,28 @@ public class NewsletterDispatcher
     private Task MarkSentAsync(long deliveryId, int newsletterId, DateTime sentAt)
     {
         _db.ChangeTracker.Clear();
-        return _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
-            async token =>
-            {
-                if (await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId && d.SentAt == null).ExecuteUpdateAsync(set => set
-                        .SetProperty(d => d.Status, "sent")
-                        .SetProperty(d => d.SentAt, sentAt)
-                        .SetProperty(d => d.ClaimedAt, (DateTime?)null)
-                        .SetProperty(d => d.NextAttemptAt, (DateTime?)null), token) == 0)
-                    return;
 
-                await _db.Newsletters.Where(n => n.Id == newsletterId).ExecuteUpdateAsync(set => set
-                    .SetProperty(n => n.SummarySent, n => n.SummarySent + 1)
-                    .SetProperty(n => n.UpdatedAt, sentAt), token);
-            },
+        async Task MarkAsync(CancellationToken token)
+        {
+            if (await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId && d.SentAt == null).ExecuteUpdateAsync(set => set
+                    .SetProperty(d => d.Status, "sent")
+                    .SetProperty(d => d.SentAt, sentAt)
+                    .SetProperty(d => d.ClaimedAt, (DateTime?)null)
+                    .SetProperty(d => d.NextAttemptAt, (DateTime?)null), token) == 0)
+                return;
+
+            await _db.Newsletters.Where(n => n.Id == newsletterId).ExecuteUpdateAsync(set => set
+                .SetProperty(n => n.SummarySent, n => n.SummarySent + 1)
+                .SetProperty(n => n.UpdatedAt, sentAt), token);
+        }
+
+        // Inside the caller's transaction no other can be started: both are saved with it.
+        if (_db.Database.CurrentTransaction is not null || _db.Database.GetEnlistedTransaction() is not null
+            || Transaction.Current is not null)
+            return MarkAsync(CancellationToken.None);
+
+        return _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+            MarkAsync,
             token => _db.NewsletterDeliveries.AnyAsync(d => d.Id == deliveryId && d.SentAt != null, token),
             CancellationToken.None);
     }

@@ -2,6 +2,7 @@ using System.Data.Common;
 using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Events;
+using Escalated.Models;
 using Escalated.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -147,7 +148,7 @@ public class ChatSessionServiceTests
         await db.ChatSessions.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "active").SetProperty(c => c.AgentId, "1"));
         Assert.Equal("waiting", session.Status);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "2"));
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "2"));
         Assert.Equal("1", await db.ChatSessions.AsNoTracking().Select(c => c.AgentId).SingleAsync());
     }
 
@@ -249,7 +250,7 @@ public class ChatSessionServiceTests
             await other.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.AssignedTo, "2"));
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "1"));
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "1"));
         await db.SaveChangesAsync();
 
         Assert.Equal("2", (await other.Tickets.AsNoTracking().SingleAsync()).AssignedTo);
@@ -314,6 +315,29 @@ public class ChatSessionServiceTests
 
         var ticket = await other.Tickets.AsNoTracking().SingleAsync();
         Assert.Equal(("Newer", "1"), (ticket.Subject, ticket.AssignedTo));
+    }
+
+    [Fact]
+    public async Task TransferAsync_SucceedsWhenAnotherAgentTakesTheChatBeforeRoutingDoes()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        var department = new Department { Name = "Billing", Slug = "billing" };
+        db.Departments.Add(department);
+        await db.SaveChangesAsync();
+        db.ChatRoutingRules.Add(new ChatRoutingRule { Name = "Billing", DepartmentId = department.Id, AgentId = "routed", IsActive = true });
+        db.AgentProfiles.Add(new AgentProfile { UserId = "routed", ChatStatus = "online" });
+        await db.SaveChangesAsync();
+        events.Setup(e => e.DispatchAsync(It.IsAny<ChatSessionTransferredEvent>(), It.IsAny<CancellationToken>()))
+            .Returns(() => db.ChatSessions.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "active").SetProperty(c => c.AgentId, "2")));
+
+        var transferred = await service.TransferAsync(session.Id, null, department.Id);
+
+        Assert.Equal(("active", "2", department.Id), (transferred.Status, transferred.AgentId, transferred.DepartmentId));
+        events.Verify(e => e.DispatchAsync(It.IsAny<ChatSessionAcceptedEvent>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
