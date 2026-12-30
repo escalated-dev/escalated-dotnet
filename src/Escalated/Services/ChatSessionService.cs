@@ -130,32 +130,31 @@ public class ChatSessionService
 
         if (_access is not null && !await _access.AgentCanViewAsync(agentId, session.TicketId, ct)) throw new TicketAccessDeniedException();
 
-        // Two agents may both have read it as waiting: only the one whose update still finds it so gets the chat.
+        // Two agents may both have read it as waiting: only the one whose update still finds it so gets
+        // the chat. The ticket is assigned with it or not at all.
+        await using var transaction = _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
         var now = DateTime.UtcNow;
         var claimed = await _db.ChatSessions.Where(s => s.Id == sessionId && s.Status == "waiting")
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, "active")
                 .SetProperty(c => c.AgentId, agentId)
-                .SetProperty(c => c.AcceptedAt, now), ct);
+                .SetProperty(c => c.AcceptedAt, now)
+                .SetProperty(c => c.UpdatedAt, now), ct);
         if (claimed == 0)
             throw new InvalidOperationException("Chat session is not in a waiting state.");
-
-        session.AgentId = agentId;
-        session.Status = "active";
-        session.AcceptedAt = now;
-        session.UpdatedAt = now;
-        _db.ChatSessions.Update(session);
 
         // Assign the ticket to the agent
         var ticket = await _db.Tickets.FirstOrDefaultAsync(ticket => ticket.Id == session.TicketId, ct);
         if (ticket != null)
         {
             ticket.AssignedTo = agentId;
-            ticket.UpdatedAt = DateTime.UtcNow;
+            ticket.UpdatedAt = now;
             _db.Tickets.Update(ticket);
         }
 
         await _db.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        await _db.Entry(session).ReloadAsync(ct);
 
         await _events.DispatchAsync(new ChatSessionAcceptedEvent(session, agentId), ct);
 

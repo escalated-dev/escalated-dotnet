@@ -11,6 +11,7 @@ using Escalated.Authorization;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -70,7 +71,8 @@ public class SsoTests
     }
 
     private static async Task<Host> StartAsync(bool on = true, bool createUsers = false, bool roles = false, bool syncRoles = false,
-        bool idpInitiated = false, HttpMessageHandler? oauth = null, bool hooks = true, bool identity = false)
+        bool idpInitiated = false, HttpMessageHandler? oauth = null, bool hooks = true, bool identity = false,
+        bool cookieConsent = false)
     {
         Host? host = null;
         var server = await EscalatedTestHost.StartAsync(
@@ -113,7 +115,8 @@ public class SsoTests
                     services.AddDbContext<IdentityHostDb>(o => o.UseInMemoryDatabase(store));
                     services.AddIdentity<IdentityUser, IdentityRole>().AddEntityFrameworkStores<IdentityHostDb>();
                 }
-            });
+            },
+            cookieConsent ? app => app.UseCookiePolicy(new CookiePolicyOptions { CheckConsentNeeded = _ => true }) : null);
         host = new Host { Server = server };
         return host;
     }
@@ -241,6 +244,16 @@ public class SsoTests
         var metadata = await host.Server.Client.GetStringAsync("/support/sso/saml/metadata");
         Assert.Contains($"entityID=\"{Sp}\"", metadata);
         Assert.Contains($"Location=\"{Acs}\"", metadata);
+    }
+
+    [Fact]
+    public async Task Saml_TheCookieIsSetBeforeTheVisitorConsentsToCookies()
+    {
+        var host = await StartAsync(cookieConsent: true);
+        await using var _ = host.Server;
+        await SamlAsync(host, IdpCertificate);
+
+        Assert.StartsWith("escalated_sso_saml_", (await PendingAsync(host)).Cookie);
     }
 
     [Fact]

@@ -192,13 +192,26 @@ public class TicketResponseSerializationTests
         }
     }
 
-    [Fact]
-    public async Task CustomerIndex_IgnoresFiltersOnStaffOnlyState()
+    [Theory]
+    [InlineData("assignedTo=agent-2")]
+    [InlineData("unassigned=true")]
+    [InlineData("tagIds=999")]
+    [InlineData("accountType=Company&accountId=x")]
+    [InlineData("slaBreach=true")]
+    [InlineData("open=true")]
+    public async Task CustomerIndex_IgnoresFiltersOnStaffOnlyState(string query)
     {
         await using var host = await EscalatedTestHost.StartAsync();
-        await SeedTicketGraphAsync(host);
+        var id = await SeedTicketGraphAsync(host);
+        await host.SeedAsync(async db =>
+        {
+            var ticket = await db.Tickets.FindAsync(id);
+            ticket!.AssignedTo = "agent-3";
+            ticket.SnoozedUntil = DateTime.UtcNow.AddDays(1);
+            await db.SaveChangesAsync();
+        });
 
-        var list = await host.ClientFor(Requester).GetFromJsonAsync<JsonElement>("/support/tickets?assignedTo=agent-2");
+        var list = await host.ClientFor(Requester).GetFromJsonAsync<JsonElement>("/support/tickets?" + query);
 
         Assert.Equal(1, list.GetProperty("total").GetInt32());
     }

@@ -1,9 +1,11 @@
+using System.Data.Common;
 using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Services.Email.Inbound;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 
 namespace Escalated.Tests.Services;
@@ -250,6 +252,25 @@ public class DataRetentionServiceTests
         }
     }
 
+    private sealed class CommandCounter : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken ct = default)
+        {
+            Count++;
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
     private sealed class FailingOnce : IAttachmentStorage
     {
         public bool Fail = true;
@@ -281,5 +302,71 @@ public class DataRetentionServiceTests
         await service.PurgeExpiredAsync(now: Now);
         Assert.Equal(0, await db.Attachments.IgnoreQueryFilters().CountAsync());
         Assert.Equal(new[] { "a", "b" }, storage.Deleted.Order());
+    }
+
+    [Fact]
+    public async Task ExpiredAttachments_TheirFilesAreComparedPerDisk_InAsManyQueriesForManyAsForOne()
+    {
+        async Task<(int Commands, List<string> Deleted)> PurgeAsync(int count)
+        {
+            using var lease = TestDatabase.LeaseDatabase();
+            var counter = new CommandCounter();
+            var options = new DbContextOptionsBuilder<EscalatedDbContext>();
+            lease.Configure(options);
+            options.AddInterceptors(counter);
+            await using var db = new EscalatedDbContext(options.Options);
+            lease.CreateTables(db);
+            await new SettingsService(db).SetAsync("retention_attachments", "1_year");
+            Attachment Row(string path, string disk, DateTime created) => new()
+            {
+                AttachableType = "ticket",
+                AttachableId = 1,
+                Filename = "f.txt",
+                Path = path,
+                Disk = disk,
+                CreatedAt = created,
+            };
+            db.Attachments.AddRange(Enumerable.Range(0, count).Select(i => Row("k" + i, "local", Now.AddYears(-2))));
+            // Two expired rows of one file, and the same key on another disk, still in use.
+            db.Attachments.AddRange(Row("k0", "local", Now.AddYears(-2)), Row("k0", "s3", Now));
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            var storage = new FailingOnce { Fail = false };
+            counter.Count = 0;
+
+            var report = await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
+
+            var commands = counter.Count;
+            Assert.Equal(count + 1, report.Attachments);
+            Assert.Equal("s3", (await db.Attachments.IgnoreQueryFilters().SingleAsync()).Disk);
+            return (commands, storage.Deleted);
+        }
+
+        var one = await PurgeAsync(1);
+        var many = await PurgeAsync(50);
+
+        Assert.Equal(new[] { "k0" }, one.Deleted);
+        Assert.Equal(50, many.Deleted.Count);
+        Assert.Equal(one.Commands, many.Commands);
+    }
+
+    [Fact]
+    public async Task LocalStorage_ReportsAFileItCouldNotDelete()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "escalated-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new LocalFileAttachmentStorage(root);
+            // File.Exists says no to a folder, as it does to a file it may not see.
+            var folder = Directory.CreateDirectory(Path.Combine(root, "folder")).FullName;
+
+            await Assert.ThrowsAnyAsync<Exception>(() => storage.DeleteAsync(folder));
+            Assert.True(await storage.DeleteAsync(Path.Combine(root, "gone.txt")));
+            Assert.True(await storage.DeleteAsync(Path.Combine(root, "gone", "gone.txt")));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
     }
 }

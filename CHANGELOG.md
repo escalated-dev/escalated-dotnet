@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   IdP-initiated sign-in, where allowed, works as before.
 - Newsletter webhooks find the delivery by its Message-ID only, no longer by the recipient's
   address. For bounces and complaints to be recorded, the mail must be sent with the Message-ID
-  `<n-{newsletter id}-{tracking token}@your-domain>`.
+  `<n-{newsletter id}-{tracking token}@your-domain>`. Postmark replaces the Message-ID: there,
+  also send `n-{newsletter id}-{tracking token}` as the metadata field `escalated_message_id`.
+  For SES, turn on "include original headers" for the notifications.
 - Click links in newsletters are signed. Links mailed before this version still work when the
   newsletter contains the address; other addresses get a "no longer available" page.
 - With roles and permissions on, a macro runs only when the user holds the permission for every

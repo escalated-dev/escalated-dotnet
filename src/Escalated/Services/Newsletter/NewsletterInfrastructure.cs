@@ -14,6 +14,12 @@ public class SystemNewsletterClock : INewsletterClock
 
 public interface INewsletterEmailSender
 {
+    /// <summary>
+    /// Sends one mail. Give it the Message-ID <c>n-{NewsletterId}-{TrackingToken}@your-domain</c>:
+    /// the provider webhooks find the delivery by it. Postmark replaces the Message-ID, so there
+    /// also send it as the metadata field <c>escalated_message_id</c>. For SES, have the
+    /// notifications include the original headers.
+    /// </summary>
     Task SendAsync(NewsletterDelivery delivery, string html, CancellationToken ct = default);
 }
 

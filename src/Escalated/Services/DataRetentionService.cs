@@ -182,26 +182,35 @@ public class DataRetentionService
                 .Select(a => new { a.Id, a.Path, a.Disk }).Take(Batch).ToListAsync(ct);
             if (batch.Count == 0) return removed;
 
-            foreach (var attachment in batch)
+            last = batch[^1].Id;
+
+            // Which rows use the batch's files, in one query. Only files this storage wrote.
+            var disk = _storage?.Name;
+            var files = batch.Where(a => disk is not null && a.Disk == disk && a.Path.Length > 0).GroupBy(a => a.Path).ToList();
+            var paths = files.Select(f => f.Key).ToList();
+            var users = paths.Count == 0 ? null : (await _db.Attachments.IgnoreQueryFilters().AsNoTracking()
+                .Where(a => a.Disk == disk && paths.Contains(a.Path)).Select(a => new { a.Id, a.Path }).ToListAsync(ct))
+                .ToLookup(a => a.Path, a => a.Id, StringComparer.OrdinalIgnoreCase);
+
+            var kept = new HashSet<int>();
+            foreach (var file in files)
             {
-                last = attachment.Id;
+                var rows = file.Select(a => a.Id).ToHashSet();
+                if (users![file.Key].Any(id => !rows.Contains(id))) continue;
+
                 try
                 {
-                    // Only a file this storage wrote, and only its last row.
-                    if (_storage is not null && attachment.Disk == _storage.Name && attachment.Path.Length > 0
-                        && !await _db.Attachments.IgnoreQueryFilters().AnyAsync(a => a.Id != attachment.Id && a.Path == attachment.Path, ct))
-                    {
-                        await _storage.DeleteAsync(attachment.Path, ct);
-                    }
+                    await _storage!.DeleteAsync(file.Key, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger?.LogWarning(ex, "Attachment {AttachmentId}: the file could not be deleted.", attachment.Id);
-                    continue;
+                    _logger?.LogWarning(ex, "Attachment {AttachmentId}: the file could not be deleted.", rows.First());
+                    kept.UnionWith(rows);
                 }
-
-                removed += await _db.Attachments.IgnoreQueryFilters().Where(a => a.Id == attachment.Id).ExecuteDeleteAsync(ct);
             }
+
+            var done = batch.Select(a => a.Id).Where(id => !kept.Contains(id)).ToList();
+            removed += await _db.Attachments.IgnoreQueryFilters().Where(a => done.Contains(a.Id)).ExecuteDeleteAsync(ct);
         }
     }
 

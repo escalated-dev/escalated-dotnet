@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Escalated.Configuration;
+using Escalated.Controllers.Admin;
 using Escalated.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
@@ -83,6 +84,11 @@ public sealed class TicketAccess
                 if (policy is null || !policy.Requirements.All(r => r is EscalatedUserRequirement or EscalatedRoleRequirement
                     or Microsoft.AspNetCore.Authorization.Infrastructure.DenyAnonymousAuthorizationRequirement)) return false;
             }
+
+            // The built-in policies ask the role table. The id is known already: a host's UserIdResolver
+            // may read a claim that a principal made from the id does not have.
+            return !await db.RoleUsers.AsNoTracking().AnyAsync(ru => ru.UserId == userId && ru.Role != null
+                && (ru.Role.Slug == AdminUsersController.AdminRoleSlug || ru.Role.Slug == AdminUsersController.AgentRoleSlug));
         }
 
         var user = await PrincipalAsync(userId);

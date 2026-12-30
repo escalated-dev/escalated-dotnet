@@ -147,4 +147,20 @@ public class ChatSessionServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "2"));
         Assert.Equal("1", await db.ChatSessions.AsNoTracking().Select(c => c.AgentId).SingleAsync());
     }
+
+    [Fact]
+    public async Task AcceptAsync_LeavesTheChatWaitingWhenItsTicketCannotBeAssigned()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        db.SavingChanges += (_, _) => throw new IOException("database gone");
+
+        await Assert.ThrowsAsync<IOException>(() => service.AcceptAsync(session.Id, agentId: "1"));
+
+        var row = await db.ChatSessions.AsNoTracking().SingleAsync();
+        Assert.Equal(("waiting", null), (row.Status, row.AgentId));
+    }
 }

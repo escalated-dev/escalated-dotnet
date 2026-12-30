@@ -82,13 +82,14 @@ public class SsoController : ControllerBase
                         SameSite = SameSiteMode.Lax,
                         Secure = Request.IsHttps,
                         MaxAge = TimeSpan.FromMinutes(12),
+                        IsEssential = true,
                     });
                     return Redirect(url);
                 case "oauth":
                     var start = await _sso.OAuthStartAsync(Request, ct);
                     // state and the PKCE verifier, bound to this browser, single use.
                     Response.Cookies.Append(OAuthCookie, _protection.CreateProtector(OAuthPurpose).Protect(start.State + "|" + start.Verifier),
-                        new CookieOptions { Path = "/", HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = Request.IsHttps, MaxAge = TimeSpan.FromMinutes(10) });
+                        new CookieOptions { Path = "/", HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = Request.IsHttps, MaxAge = TimeSpan.FromMinutes(10), IsEssential = true });
                     return Redirect(start.Url);
                 case "jwt":
                     return Redirect(await _sso.JwtLoginUrlAsync(Request, ct));

@@ -482,4 +482,23 @@ public class NotificationEmailTests
 
         Assert.Contains("agent5@example.com", mail.To);
     }
+
+    [Fact]
+    public async Task StaffKeepTheirMail_WhenTheHostReadsTheUserIdFromItsOwnClaim()
+    {
+        var mail = new RecordingTransport();
+        await using var host = await EscalatedTestHost.StartAsync(o => o.UserIdResolver = user => user.FindFirst("employee_id")?.Value, services =>
+        {
+            services.AddSingleton<IEscalatedMailTransport>(mail);
+            services.AddSingleton<IUserDirectory, Directory>();
+        });
+        await host.GrantRoleAsync(Agent, "escalated-agent");
+        await host.GrantRoleAsync(OtherAgent, "escalated-agent");
+        var id = await CustomerTicketAsync(host, Agent);
+
+        var response = await host.ClientFor("login-name", ("employee_id", OtherAgent)).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Contains("agent5@example.com", mail.To);
+    }
 }

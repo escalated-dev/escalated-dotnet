@@ -193,6 +193,25 @@ public class NewsletterControllerTests
         Assert.DoesNotContain("/escalated/n/c/", renderer.RenderForBrowser(delivery, delivery.Newsletter!, delivery.Contact!));
     }
 
+    [Theory]
+    [InlineData("postmark", """{"RecordType":"SpamComplaint","MessageID":"883953f4-6105-42a2-a16a-77a8eac79483","Email":"recipient@example.com","Metadata":{"escalated_message_id":"ID"}}""")]
+    [InlineData("ses", """{"notificationType":"Complaint","mail":{"messageId":"0100018c-ses-000000","destination":["recipient@example.com"],"commonHeaders":{"messageId":"<ID@example.com>"}}}""")]
+    [InlineData("ses", """{"notificationType":"Complaint","mail":{"messageId":"0100018c-ses-000000","headers":[{"name":"From","value":"news@example.com"},{"name":"Message-ID","value":"<ID@example.com>"}]}}""")]
+    public async Task Webhooks_FindTheDeliveryThoughTheProviderAssignsItsOwnId(string provider, string payload)
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await NewsletterTestHelpers.SeedNewsletterGraphAsync(db, deliveryStatus: "sent");
+        await db.NewsletterDeliveries.ExecuteUpdateAsync(s => s.SetProperty(d => d.TrackingToken, "abc123"));
+        db.ChangeTracker.Clear();
+        var newsletter = await db.NewsletterDeliveries.Select(d => d.NewsletterId).SingleAsync();
+        var body = JsonDocument.Parse(payload.Replace("ID@", $"n-{newsletter}-abc123@").Replace("\"ID\"", $"\"n-{newsletter}-abc123\"")).RootElement;
+        var controller = CreateWebhookController(db);
+
+        _ = provider == "ses" ? await controller.Ses(body, CancellationToken.None) : await controller.Postmark(body, CancellationToken.None);
+
+        Assert.Equal("complained", await db.NewsletterDeliveries.Select(d => d.Status).SingleAsync());
+    }
+
     [Fact]
     public async Task Webhooks_DoNotActOnAnEmailAddressAlone()
     {

@@ -432,4 +432,20 @@ public class RolesPermissionsTests
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(editor, $"/support/agent/tickets/{reference}/macro", new { macro_id = macro.Id }));
         Assert.Null(await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticket).Select(t => t.AssignedTo).SingleAsync()));
     }
+
+    [Fact]
+    public async Task ATokensOwnerIsStaffByTheHostsResolver_NotByALeftoverRole()
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options => options.TicketAccessUserResolver = id =>
+            Task.FromResult<System.Security.Claims.ClaimsPrincipal?>(id == "7" ? null : new(new System.Security.Claims.ClaimsIdentity(
+                new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, id) }, "host"))));
+        var admin = await StaffAsync(host, "1", admin: true);
+        await host.GrantRoleAsync("7", "escalated-agent");
+
+        using var former = await admin.PostAsJsonAsync("/support/admin/api-tokens", new { name = "former", tokenableId = 7, tokenableType = "User" });
+        using var current = await admin.PostAsJsonAsync("/support/admin/api-tokens", new { name = "current", tokenableId = 1, tokenableType = "User" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, former.StatusCode);
+        Assert.True(current.IsSuccessStatusCode);
+    }
 }

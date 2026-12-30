@@ -59,7 +59,16 @@ public class LocalFileAttachmentStorage : IAttachmentStorage
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!full.StartsWith(root, comparison)) return Task.FromResult(false);
 
-        if (File.Exists(full)) File.Delete(full);
+        try
+        {
+            // Does nothing when the file is gone. No File.Exists: it also says no when it may not look.
+            File.Delete(full);
+        }
+        catch (DirectoryNotFoundException) when (Directory.Exists(Root))
+        {
+            // Its folder is gone, and the file with it.
+        }
+
         return Task.FromResult(true);
     }
 }

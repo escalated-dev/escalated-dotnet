@@ -38,15 +38,22 @@ public class CustomerTicketController : ControllerBase
         if (this.CurrentUserId() is not { } requesterId) return Unauthorized();
 
         // The signed-in customer's own tickets, whatever requesterId the query carries.
-        filters ??= new TicketListFilters();
-        filters.RequesterId = requesterId;
-        // Filters on staff-only state would tell the customer what the response leaves out.
-        filters.AssignedTo = null;
-        filters.Unassigned = null;
-        filters.SlaBreach = null;
-        filters.SlaAtRisk = null;
-        filters.FollowedBy = null;
-        filters.UnreadFor = null;
+        // Only filters on what the response shows: any other would tell what it leaves out.
+        filters = new TicketListFilters
+        {
+            RequesterId = requesterId,
+            Status = filters?.Status,
+            Priority = filters?.Priority,
+            DepartmentId = filters?.DepartmentId,
+            TicketType = filters?.TicketType,
+            Search = filters?.Search,
+            Open = filters?.Open,
+            OpenWithSnoozed = true,
+            ResolvedSince = filters?.ResolvedSince,
+            UpdatedSince = filters?.UpdatedSince,
+            SortBy = filters?.SortBy,
+            SortDir = filters?.SortDir,
+        };
         var (items, totalCount) = await _ticketService.ListAsync(filters, page, perPage);
         return Ok(new { data = items.Select(t => CustomerTicketResponse.From(t)), total = totalCount, page, perPage });
     }
