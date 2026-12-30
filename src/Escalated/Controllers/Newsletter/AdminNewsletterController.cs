@@ -160,9 +160,21 @@ public class AdminNewsletterController : ControllerBase
     {
         await _permissions.RequireAsync(HttpContext, "newsletters.manage", ct);
         var entity = await FindNewsletterAsync(newsletter, ct);
+        if (entity.Status is not ("draft" or "scheduled"))
+            return UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
+        // What a scheduled newsletter says is what will be sent, whatever status the form asks for.
+        if (entity.Status == "scheduled")
+            await _permissions.RequireAsync(HttpContext, "newsletters.send", ct);
         var data = await ValidateFormAsync(body, ct);
         if (data.Status is "scheduled" or "sending")
             await _permissions.RequireAsync(HttpContext, "newsletters.send", ct);
+
+        // Saved and planned together, and only if the newsletter is still what was checked above:
+        // the dispatcher may have started sending it meanwhile.
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        if (await _db.Newsletters.Where(n => n.Id == entity.Id && n.Status == entity.Status)
+                .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, DateTime.UtcNow), ct) == 0)
+            return UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
 
         entity.Subject = data.Subject;
         entity.FromEmail = data.FromEmail;
@@ -179,6 +191,7 @@ public class AdminNewsletterController : ControllerBase
 
         if (entity.Status == "sending")
             await _planner.PlanAsync(entity, ct);
+        await transaction.CommitAsync(ct);
         return NewsletterHttp.Redirect(this, $"/admin/newsletters/{entity.Id}");
     }
 

@@ -39,9 +39,12 @@ public sealed class TicketAccess
     private readonly EscalatedOptions options;
     private readonly IAuthorizationService authorization;
     private readonly EscalatedDbContext db;
+    private readonly IAuthorizationPolicyProvider? policies;
 
-    public TicketAccess(IOptions<EscalatedOptions> options, IAuthorizationService authorization, EscalatedDbContext db)
+    public TicketAccess(IOptions<EscalatedOptions> options, IAuthorizationService authorization, EscalatedDbContext db,
+        IAuthorizationPolicyProvider? policies = null)
     {
+        this.policies = policies;
         this.options = options.Value;
         this.authorization = authorization;
         this.db = db;
@@ -63,6 +66,28 @@ public sealed class TicketAccess
 
     public async Task<bool> IsAdminAsync(ClaimsPrincipal user) =>
         (await authorization.AuthorizeAsync(user, null, EscalatedPolicies.Admin)).Succeeded;
+
+    /// <summary>
+    /// Whether the user is known not to be staff any more. A user id alone cannot answer a host's
+    /// own policy (role claims, say) unless <see cref="EscalatedOptions.TicketAccessUserResolver"/>
+    /// is set; the answer is then false.
+    /// </summary>
+    internal async Task<bool> HasLeftStaffAsync(string userId)
+    {
+        if (options.TicketAccessUserResolver is null)
+        {
+            if (policies is null) return false;
+            foreach (var name in new[] { EscalatedPolicies.Admin, EscalatedPolicies.Agent })
+            {
+                var policy = await policies.GetPolicyAsync(name);
+                if (policy is null || !policy.Requirements.All(r => r is EscalatedUserRequirement or EscalatedRoleRequirement
+                    or Microsoft.AspNetCore.Authorization.Infrastructure.DenyAnonymousAuthorizationRequirement)) return false;
+            }
+        }
+
+        var user = await PrincipalAsync(userId);
+        return !await IsAgentAsync(user) && !await IsAdminAsync(user);
+    }
 
     public async Task<T> ForUserAsync<T>(ClaimsPrincipal user, Func<Task<T>> work, CancellationToken ct = default)
     {

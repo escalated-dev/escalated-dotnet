@@ -28,7 +28,11 @@ public sealed class SsoException : Exception
     }
 }
 
-public sealed record SsoIdentity(string Email, string Name, string Role);
+public sealed record SsoIdentity(string Email, string Name, string Role)
+{
+    /// <summary>The SAML request this answers; null for other providers and IdP-initiated responses.</summary>
+    public string? RequestId { get; init; }
+}
 
 /// <summary>
 /// Single sign-on through the provider an admin picks in Admin &gt; Settings &gt; SSO (ADR
@@ -197,6 +201,10 @@ public class SsoService
         return await _db.SsoMessageIds.Where(m => m.Kind == kind && m.MessageId == id && m.ExpiresAt >= now).ExecuteDeleteAsync(ct) == 1;
     }
 
+    /// <summary>Uses up the hand-off of a SAML request, so its link signs in once.</summary>
+    internal Task<bool> ClaimHandoffAsync(string requestId, CancellationToken ct) =>
+        ClaimAsync("saml_handoff", requestId, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + SamlRequestTtl, ct);
+
     /// <summary>Claims an ID seen for the first time: false when it was already claimed (a replay).</summary>
     private async Task<bool> ClaimAsync(string kind, string id, long expiresAt, CancellationToken ct)
     {
@@ -228,7 +236,11 @@ public class SsoService
     // --- SAML ---
 
     /// <summary>The IdP sign-in URL for a new AuthnRequest (HTTP-Redirect binding); its ID is stored server side.</summary>
-    public async Task<string> SamlLoginUrlAsync(HttpRequest request, CancellationToken ct = default)
+    public async Task<string> SamlLoginUrlAsync(HttpRequest request, CancellationToken ct = default) =>
+        (await SamlStartAsync(request, ct)).Url;
+
+    /// <summary>As <see cref="SamlLoginUrlAsync"/>, with the request's ID, for the browser that starts the sign-in to keep.</summary>
+    public async Task<(string Url, string RequestId)> SamlStartAsync(HttpRequest request, CancellationToken ct = default)
     {
         var config = await ConfigAsync(ct);
         IdpCertificate(config["sso_certificate"]);
@@ -253,7 +265,7 @@ public class SsoService
             deflate.Write(Encoding.UTF8.GetBytes(xml));
         }
 
-        return idpUrl + (idpUrl.Contains('?') ? "&" : "?") + "SAMLRequest=" + Uri.EscapeDataString(Convert.ToBase64String(output.ToArray()));
+        return (idpUrl + (idpUrl.Contains('?') ? "&" : "?") + "SAMLRequest=" + Uri.EscapeDataString(Convert.ToBase64String(output.ToArray())), id);
     }
 
     public string SamlMetadata(HttpRequest request) =>
@@ -378,7 +390,8 @@ public class SsoService
         }
 
         return Identity(email, attributes.GetValueOrDefault(Or(config["sso_attr_name"], "name"), string.Empty),
-            attributes.GetValueOrDefault(Or(config["sso_attr_role"], "role"), string.Empty));
+            attributes.GetValueOrDefault(Or(config["sso_attr_role"], "role"), string.Empty)) with
+        { RequestId = inResponseTo };
     }
 
     private static void VerifySignature(XmlDocument document, XmlElement assertion, X509Certificate2 certificate)

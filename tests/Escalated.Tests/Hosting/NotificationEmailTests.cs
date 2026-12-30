@@ -77,6 +77,7 @@ public class NotificationEmailTests
             });
         await host.GrantRoleAsync(Agent, "escalated-agent");
         await host.GrantRoleAsync(OtherAgent, "escalated-agent");
+        await host.GrantRoleAsync(Follower, "escalated-agent");
         return (host, mail);
     }
 
@@ -448,5 +449,37 @@ public class NotificationEmailTests
         }
 
         public void Dispose() => listener.Stop();
+    }
+
+    [Fact]
+    public async Task SomeoneWhoLeftTheStaff_GetsNoMoreMailAsAssigneeOrFollower()
+    {
+        var (host, mail) = await StartAsync();
+        await using var _ = host;
+        var id = await CustomerTicketAsync(host, Agent, Follower);
+        await host.SeedAsync(db => db.RoleUsers.Where(r => r.UserId == Agent || r.UserId == Follower).ExecuteDeleteAsync());
+
+        var response = await host.ClientFor(OtherAgent).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Equal(new[] { "customer7@example.com" }, mail.To);
+    }
+
+    [Fact]
+    public async Task StaffAHostsOwnPolicyAdmits_KeepTheirMail()
+    {
+        var mail = new RecordingTransport();
+        await using var host = await EscalatedTestHost.StartAsync(null, services =>
+        {
+            services.AddSingleton<IEscalatedMailTransport>(mail);
+            services.AddSingleton<IUserDirectory, Directory>();
+            services.AddAuthorization(o => o.AddPolicy(Escalated.Authorization.EscalatedPolicies.Agent, p => p.RequireClaim("team", "support")));
+        });
+        var id = await CustomerTicketAsync(host, Agent);
+
+        var response = await host.ClientFor(OtherAgent, ("team", "support")).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Contains("agent5@example.com", mail.To);
     }
 }

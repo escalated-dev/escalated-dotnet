@@ -195,4 +195,21 @@ public class PluginPagesAndEndpointsTests
         Assert.Equal("Secret", granted.GetProperty("menuItems").EnumerateArray().Single().GetProperty("label").GetString());
         Assert.Equal(2, granted.GetProperty("pageComponents").GetProperty("ticket.show.sidebar").GetArrayLength());
     }
+
+    [Fact]
+    public async Task AnEndpointNeedsTwoFactorLikeTheAdminPages()
+    {
+        await using var plugins = await PluginHost.StartAsync(options: o => o.Access.TwoFactor = true);
+        await plugins.ActivateAsync(CrmPlugin.Slug);
+        await plugins.Host.SeedAsync(async db =>
+        {
+            db.TwoFactors.Add(new TwoFactor { UserId = PluginHost.Admin, Secret = "x", ConfirmedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        });
+
+        var response = await plugins.AdminClient.SendAsync(PluginHost.Script(HttpMethod.Post, Api + "/contacts/42", new { qty = 2 }));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.True(JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("two_factor_required").GetBoolean());
+    }
 }

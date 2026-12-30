@@ -8,11 +8,17 @@ using Escalated.Middleware;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
+using Escalated.Hubs;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections.Features;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using Xunit;
 using static Escalated.Tests.Hosting.InertiaTestSupport;
 
@@ -588,5 +594,42 @@ public class TwoFactorTests
         Assert.False(escalated.GetProperty("features").GetProperty("two_factor").GetBoolean());
         Assert.False(escalated.GetProperty("two_factor_required").GetBoolean());
         Assert.True(await host.QueryAsync(db => db.TwoFactors.AnyAsync(t => t.UserId == "1" && t.ConfirmedAt != null)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheLiveHubAdmitsStaffOnlyOnceTwoFactorIsPassed(bool on)
+    {
+        await using var host = await StartAsync(on);
+        await StaffAsync(host, "1", admin: false);
+        await EnrolAsync(host, "1");
+        using var scope = host.Services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var features = new FeatureCollection();
+        features.Set<IHttpContextFeature>(new HttpContextFeature { HttpContext = http });
+        var access = scope.ServiceProvider.GetRequiredService<TicketAccess>();
+        var context = new Mock<HubCallerContext>();
+        context.SetupGet(c => c.ConnectionId).Returns("c1");
+        context.SetupGet(c => c.User).Returns(await access.PrincipalAsync("1"));
+        context.SetupGet(c => c.Features).Returns(features);
+        var hub = ActivatorUtilities.CreateInstance<EscalatedHub>(scope.ServiceProvider);
+        hub.Context = context.Object;
+        hub.Groups = new Mock<IGroupManager>().Object;
+
+        if (on)
+        {
+            var refused = await Assert.ThrowsAsync<HubException>(() => hub.JoinTicketList());
+            Assert.Equal("Two-factor authentication is required.", refused.Message);
+        }
+        else
+        {
+            await hub.JoinTicketList();
+        }
+    }
+
+    private sealed class HttpContextFeature : IHttpContextFeature
+    {
+        public HttpContext? HttpContext { get; set; }
     }
 }

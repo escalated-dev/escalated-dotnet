@@ -190,9 +190,15 @@ public class EmailNotificationSender : IEscalatedNotificationSender
         return email is null ? null : new Recipient(email, ticket.RequesterId, IsRequester: true);
     }
 
-    /// <summary>A host user, by id, remembering who they are for the Reply-To.</summary>
-    private async Task<Recipient?> UserAsync(string userId, Ticket ticket, CancellationToken ct)
+    /// <summary>
+    /// A host user, by id, remembering who they are for the Reply-To. Null for someone who has left
+    /// the staff, though the ticket still names them as assignee or follower; the requester keeps
+    /// the mail customers get too.
+    /// </summary>
+    private async Task<Recipient?> UserAsync(string userId, Ticket ticket, CancellationToken ct, bool staffOnly = false)
     {
+        if ((staffOnly || userId != ticket.RequesterId) && _access is not null && await _access.HasLeftStaffAsync(userId)) return null;
+
         var email = await UserEmailAsync(userId, ct);
         return email is null ? null : new Recipient(email, userId, IsRequester: userId == ticket.RequesterId);
     }
@@ -205,7 +211,7 @@ public class EmailNotificationSender : IEscalatedNotificationSender
 
     private async Task SendToUserAsync(Ticket ticket, string userId, Func<string, EmailMessage> build, CancellationToken ct)
     {
-        var recipient = await UserAsync(userId, ticket, ct);
+        var recipient = await UserAsync(userId, ticket, ct, staffOnly: true);
         if (recipient is not null) await SendToAllAsync(ticket, new Recipients { recipient }, build, ct);
     }
 

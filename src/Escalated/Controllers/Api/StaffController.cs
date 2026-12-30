@@ -370,14 +370,7 @@ public sealed class StaffController(EscalatedDbContext db, TicketAccess access, 
         {
             var type = Field(action, "type");
             var value = Field(action, "value") ?? "";
-            var needed = type switch
-            {
-                "status" when RoutePermissions.ClosingStatuses.Contains(value) => "ticket.close",
-                "reply" => "reply.create",
-                "note" => "reply.create_internal",
-                "assign" => "ticket.assign",
-                _ => "ticket.edit"
-            };
+            var needed = RoutePermissions.ForMacroAction(type, value);
             if (permissions.TokenPermissionsEnforced && grants?.Contains(needed) != true)
                 return StatusCode(403, new { message = "This action is unauthorized." });
             if (type == "assign" && !await Eligible(value, ticket.Id, ct)) return Invalid("agent_id");

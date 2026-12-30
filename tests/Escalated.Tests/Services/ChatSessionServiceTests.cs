@@ -1,6 +1,7 @@
 using Escalated.Enums;
 using Escalated.Events;
 using Escalated.Services;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using Xunit;
 
@@ -128,5 +129,22 @@ public class ChatSessionServiceTests
 
         Assert.Single(agentSessions);
         Assert.Equal("Visitor1", agentSessions[0].VisitorName);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_GivesAChatToOneOfTwoAgentsWhoBothSawItWaiting()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+
+        // Agent 1's request accepts it after agent 2's has read it as waiting.
+        await db.ChatSessions.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "active").SetProperty(c => c.AgentId, "1"));
+        Assert.Equal("waiting", session.Status);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AcceptAsync(session.Id, agentId: "2"));
+        Assert.Equal("1", await db.ChatSessions.AsNoTracking().Select(c => c.AgentId).SingleAsync());
     }
 }

@@ -309,6 +309,10 @@ public class AdminSettingsController : ControllerBase
     [HttpPost("api-tokens")]
     public async Task<IActionResult> CreateApiToken([FromBody] CreateApiTokenRequest request)
     {
+        // A token without an owner acts as nobody; one with an owner acts as them.
+        if (request.TokenableId is { } owner && await ApiTokenOwner.RefusalAsync(HttpContext, owner, HttpContext.RequestAborted) is { } refusal)
+            return UnprocessableEntity(new { message = refusal, errors = new { tokenableId = new[] { refusal } } });
+
         var plainToken = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
         var hash = Middleware.ApiTokenAuthMiddleware.ComputeSha256(plainToken);
 

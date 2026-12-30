@@ -109,7 +109,7 @@ public class AgentReplyAddressNotificationTests
     }
 
     [Fact]
-    public async Task KeepsTheRequesterReplyToForARecipientWhoIsNotStaff()
+    public async Task SendsNothingToAnAssigneeOrFollowerWhoLeftTheStaff()
     {
         var (host, mail, id) = await StartAsync(o => o.Email.AgentReplies.Enabled = true);
         await using var _ = host;
@@ -121,8 +121,8 @@ public class AgentReplyAddressNotificationTests
 
         await SendEveryNotificationAsync(host, id);
 
-        Assert.All(mail.To("other@example.com"), m => Assert.Equal(RequesterAddress(id), m.ReplyTo));
-        Assert.NotEmpty(mail.To("other@example.com"));
+        Assert.Empty(mail.To("other@example.com"));
+        Assert.NotEmpty(mail.Sent);
     }
 
     [Fact]

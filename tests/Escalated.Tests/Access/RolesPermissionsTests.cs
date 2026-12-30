@@ -289,4 +289,147 @@ public class RolesPermissionsTests
         });
         Assert.Equal(HttpStatusCode.NotFound, (await admin.SendAsync(Visit(HttpMethod.Get, "/support/admin/roles"))).StatusCode);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATokensOwnerMustBeStaffAndHoldNothingItsMakerLacks(bool page)
+    {
+        await using var host = await StartAsync(on: true);
+        var maker = await StaffAsync(host, "1", admin: true, await RoleAsync(host, "api_token.manage", "settings.manage", "ticket.view"));
+        await StaffAsync(host, "2", admin: true, "admin");
+        await StaffAsync(host, "3", admin: false, await RoleAsync(host, "ticket.view"));
+
+        async Task<string> CreateAsync(int owner)
+        {
+            object body = page
+                ? new { name = "t" + owner, user_id = owner, abilities = new[] { "agent" } }
+                : new { name = "t" + owner, tokenableId = owner, tokenableType = "User" };
+            using var response = page
+                ? await maker.SendAsync(Visit(HttpMethod.Post, "/support/admin/api-tokens", body))
+                : await maker.PostAsJsonAsync("/support/admin/api-tokens", body);
+            Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
+            return await response.Content.ReadAsStringAsync();
+        }
+
+        var customer = await CreateAsync(99);
+        var stronger = await CreateAsync(2);
+        await CreateAsync(3);
+
+        if (!page)
+        {
+            Assert.Contains("API tokens can only be given to staff.", customer);
+            Assert.Contains("This user has permissions you do not have.", stronger);
+        }
+
+        Assert.Equal(new[] { "t3" }, await host.QueryAsync(db => db.ApiTokens.Select(t => t.Name).ToArrayAsync()));
+    }
+
+    [Fact]
+    public async Task ANewsletterIsEditedOnlyBeforeItIsSentAndAScheduledOneNeedsTheSendPermission()
+    {
+        await using var host = await StartAsync(on: true);
+        var editor = await StaffAsync(host, "1", admin: true, await RoleAsync(host, "newsletters.manage"));
+        var sender = await StaffAsync(host, "2", admin: true, await RoleAsync(host, "newsletters.manage", "newsletters.send"));
+        var list = 0;
+        await host.SeedAsync(async db =>
+        {
+            var target = new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" };
+            db.NewsletterLists.Add(target);
+            await db.SaveChangesAsync();
+            list = target.Id;
+        });
+
+        async Task<string> SubjectAfterAsync(HttpClient client, string status)
+        {
+            var id = 0;
+            await host.SeedAsync(async db =>
+            {
+                var newsletter = new Escalated.Models.Newsletter.Newsletter
+                {
+                    Subject = "Before",
+                    FromEmail = "news@example.com",
+                    TargetListId = list,
+                    BodyMarkdown = "Hi",
+                    Status = status,
+                };
+                db.Newsletters.Add(newsletter);
+                await db.SaveChangesAsync();
+                id = newsletter.Id;
+            });
+            using var response = await client.PutAsJsonAsync($"/admin/newsletters/{id}",
+                new { subject = "After", from_email = "news@example.com", target_list_id = list, status = "draft" });
+            return await host.QueryAsync(db => db.Newsletters.Where(n => n.Id == id).Select(n => n.Subject).SingleAsync());
+        }
+
+        Assert.Equal("After", await SubjectAfterAsync(editor, "draft"));
+        Assert.Equal("Before", await SubjectAfterAsync(editor, "scheduled"));
+        Assert.Equal("After", await SubjectAfterAsync(sender, "scheduled"));
+        foreach (var status in new[] { "sending", "paused", "sent", "cancelled" })
+        {
+            Assert.Equal("Before", await SubjectAfterAsync(sender, status));
+        }
+    }
+
+    [Theory]
+    [InlineData("/support/agent/tickets/{0}/macro")]
+    [InlineData("/support/admin/tickets/{0}/macro")]
+    public async Task AMacroNeedsThePermissionOfEveryStepAndAPrivateOneBelongsToItsMaker(string route)
+    {
+        await using var host = await StartAsync(on: true);
+        var ticket = await TicketAsync(host);
+        var editor = await StaffAsync(host, "1", admin: true, await RoleAsync(host, "ticket.view", "ticket.edit", "macro.view"));
+        async Task<int> MacroAsync(string actions, bool shared = true)
+        {
+            var macro = new Macro { Name = "m", Actions = actions, IsShared = shared, CreatedBy = "9" };
+            await host.SeedAsync(async db =>
+            {
+                db.Macros.Add(macro);
+                await db.SaveChangesAsync();
+            });
+            return macro.Id;
+        }
+
+        const string priority = """{"type":"priority","value":"low"}""";
+        foreach (var step in new[] { """{"type":"assign","value":"1"}""", """{"type":"reply","value":"x"}""", """{"type":"note","value":"x"}""", """{"type":"status","value":"closed"}""" })
+        {
+            var refused = await MacroAsync($"[{priority},{step}]");
+            using var response = await editor.PostAsJsonAsync(string.Format(route, ticket), new { macroId = refused });
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        var hidden = await MacroAsync($"[{priority}]", shared: false);
+        using (var response = await editor.PostAsJsonAsync(string.Format(route, ticket), new { macroId = hidden }))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        Assert.Equal(TicketPriority.High, await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticket).Select(t => t.Priority).SingleAsync()));
+
+        var allowed = await MacroAsync($"[{priority}]");
+        using (var response = await editor.PostAsJsonAsync(string.Format(route, ticket), new { macroId = allowed }))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Equal(TicketPriority.Low, await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticket).Select(t => t.Priority).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task TheTicketPageRefusesAMacroWithAStepTheUserMayNotTake()
+    {
+        await using var host = await StartAsync(on: true);
+        var ticket = await TicketAsync(host);
+        var editor = await StaffAsync(host, "1", admin: false, await RoleAsync(host, "ticket.view", "ticket.edit", "macro.view"));
+        var macro = new Macro { Name = "m", Actions = """[{"type":"assign","value":"1"}]""" };
+        await host.SeedAsync(async db =>
+        {
+            db.Macros.Add(macro);
+            await db.SaveChangesAsync();
+        });
+        var reference = await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticket).Select(t => t.Reference).SingleAsync());
+
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(editor, $"/support/agent/tickets/{reference}/macro", new { macro_id = macro.Id }));
+        Assert.Null(await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticket).Select(t => t.AssignedTo).SingleAsync()));
+    }
 }

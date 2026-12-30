@@ -155,6 +155,16 @@ public static partial class RoutePermissions
         return required.Distinct(StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>The slug one action of a macro needs: the one its own route needs.</summary>
+    public static string ForMacroAction(string? type, string? value) => type switch
+    {
+        "status" when Closing(value).Any() => "ticket.close",
+        "reply" => "reply.create",
+        "note" => "reply.create_internal",
+        "assign" => "ticket.assign",
+        _ => "ticket.edit",
+    };
+
     private static IEnumerable<string> Closing(string? status) =>
         status is not null && ClosingStatuses.Contains(status.Trim().ToLowerInvariant()) ? new[] { "ticket.close" } : Array.Empty<string>();
 

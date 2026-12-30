@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The customer ticket API (`support/tickets`: list, show, create, reply, close, reopen) returns
+  only what a customer may read. Internal notes, the assignee, staff ids, SLA targets, metadata
+  and other people's linked tickets are gone; `activities` and `tags` are now always empty
+  lists. The remaining fields keep their names. Filters on staff-only state are ignored there.
+- Two-factor also covers plugin endpoints, newsletters and the live hub.
+- A newsletter can be edited only while it is a draft or scheduled, and editing a scheduled one
+  needs the `newsletters.send` permission.
+- An API token can only be given to staff. With roles and permissions on, its owner may not hold
+  a permission that the person creating it lacks.
+- A SAML sign-in finishes only in the browser that started it, at the new `sso/complete` route.
+  IdP-initiated sign-in, where allowed, works as before.
+- Newsletter webhooks find the delivery by its Message-ID only, no longer by the recipient's
+  address. For bounces and complaints to be recorded, the mail must be sent with the Message-ID
+  `<n-{newsletter id}-{tracking token}@your-domain>`.
+- Click links in newsletters are signed. Links mailed before this version still work when the
+  newsletter contains the address; other addresses get a "no longer available" page.
+- With roles and permissions on, a macro runs only when the user holds the permission for every
+  step. The JSON macro routes no longer run another person's private macro.
+- Assignees and followers who are no longer staff get no more ticket mail. If your own
+  authorization policies decide who is staff, set `TicketAccessUserResolver` for this check.
+
+### Fixed
+
+- Data retention deletes attachment files with their rows, unless another attachment uses the
+  same file, and clears the logged text of the emails of a deleted ticket. If you have your own
+  `IAttachmentStorage`, implement `DeleteAsync`; until then its files stay where they are.
+- Only one agent gets a waiting chat when two accept it at the same moment.
+
 ## [0.2.20] - 2026-12-30
 
 ### Changed

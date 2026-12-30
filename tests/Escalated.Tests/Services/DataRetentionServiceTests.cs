@@ -2,6 +2,7 @@ using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Models;
 using Escalated.Services;
+using Escalated.Services.Email.Inbound;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -208,4 +209,77 @@ public class DataRetentionServiceTests
     [InlineData("5_years", 1825)]
     public void Days_MapsLaravelsValues(string setting, int? days) =>
         Assert.Equal(days, DataRetentionService.Days(setting));
+
+    [Fact]
+    public async Task ATicketsFilesGoWithIt_UnlessAnotherAttachmentUsesThem_AndSoDoesTheTextOfItsMail()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "escalated-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new LocalFileAttachmentStorage(root);
+            await using var db = TestHelpers.CreateDb();
+            async Task<string> FileAsync(string name) =>
+                await storage.PutAsync(name, new MemoryStream(new byte[] { 1 }), "text/plain");
+            var (own, shared, foreign) = (await FileAsync("own.txt"), await FileAsync("shared.txt"), await FileAsync("foreign.txt"));
+            var stale = await TicketAsync(db, "STALE", TicketStatus.Closed, Now.AddYears(-2), deletedAt: Now.AddDays(-31));
+            var kept = await TicketAsync(db, "KEPT", TicketStatus.Open, null);
+            Attachment Row(int ticket, string path, string disk) =>
+                new() { AttachableType = "ticket", AttachableId = ticket, Filename = "f.txt", Path = path, Disk = disk };
+            db.Attachments.AddRange(Row(stale.Id, own, storage.Name), Row(stale.Id, shared, storage.Name), Row(kept.Id, shared, storage.Name),
+                Row(stale.Id, foreign, "somewhere-else"));
+            db.InboundEmails.AddRange(
+                new InboundEmail { MessageId = "<gone@x>", FromEmail = "a@example.com", FromName = "A", Subject = "s", BodyText = "t", BodyHtml = "h", TicketId = stale.Id },
+                new InboundEmail { MessageId = "<kept@x>", FromEmail = "b@example.com", BodyText = "t", TicketId = kept.Id });
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
+
+            Assert.False(File.Exists(own));
+            Assert.True(File.Exists(shared));
+            Assert.True(File.Exists(foreign));
+            Assert.Equal(3, await db.Attachments.IgnoreQueryFilters().CountAsync());
+            var mail = await db.InboundEmails.AsNoTracking().OrderBy(i => i.Id).ToListAsync();
+            Assert.Equal("<gone@x>", mail[0].MessageId);
+            Assert.Equal((string.Empty, null, null, null, null), (mail[0].FromEmail, mail[0].FromName, mail[0].Subject, mail[0].BodyText, mail[0].BodyHtml));
+            Assert.Equal(("b@example.com", "t"), (mail[1].FromEmail, mail[1].BodyText));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    private sealed class FailingOnce : IAttachmentStorage
+    {
+        public bool Fail = true;
+        public List<string> Deleted { get; } = new();
+        public string Name => "local";
+
+        public Task<string> PutAsync(string filename, Stream content, string contentType, CancellationToken ct = default) => Task.FromResult(filename);
+
+        public Task<bool> DeleteAsync(string path, CancellationToken ct = default)
+        {
+            if (Fail) throw new IOException("in use");
+            Deleted.Add(path);
+            return Task.FromResult(true);
+        }
+    }
+
+    [Fact]
+    public async Task AFileThatCouldNotBeDeletedIsTriedAgainOnTheNextRun()
+    {
+        await using var db = TestHelpers.CreateDb();
+        var storage = new FailingOnce();
+        var service = new DataRetentionService(db, new SettingsService(db), storage);
+        await TicketAsync(db, "STALE", TicketStatus.Closed, Now.AddYears(-2), deletedAt: Now.AddDays(-31));
+
+        await service.PurgeExpiredAsync(now: Now);
+        Assert.Equal(2, await db.Attachments.IgnoreQueryFilters().CountAsync());
+
+        storage.Fail = false;
+        await service.PurgeExpiredAsync(now: Now);
+        Assert.Equal(0, await db.Attachments.IgnoreQueryFilters().CountAsync());
+        Assert.Equal(new[] { "a", "b" }, storage.Deleted.Order());
+    }
 }

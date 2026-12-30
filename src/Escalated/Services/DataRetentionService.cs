@@ -1,6 +1,8 @@
 using Escalated.Data;
 using Escalated.Enums;
+using Escalated.Services.Email.Inbound;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Escalated.Services;
 
@@ -23,10 +25,11 @@ public sealed record RetentionPurgeReport(
 ///
 /// <para>Closed tickets past their period are soft-deleted (<c>DeletedAt</c>);
 /// with <c>force</c> they are deleted outright. Soft-deleted tickets older than
-/// the 30-day grace period are deleted outright. Attachment rows and audit log
-/// rows past their periods are deleted (attachment files stay where
-/// <see cref="Email.Inbound.IAttachmentStorage"/> put them: it has no delete).
-/// Expired guest verification codes are deleted.</para>
+/// the 30-day grace period are deleted outright, and the text of the emails that
+/// opened or answered them is cleared. Attachments and audit log rows past their
+/// periods are deleted. An attachment goes with its file
+/// (<see cref="IAttachmentStorage.DeleteAsync"/>), unless another attachment uses
+/// the same file. Expired guest verification codes are deleted.</para>
 /// </summary>
 public class DataRetentionService
 {
@@ -34,6 +37,9 @@ public class DataRetentionService
     public static readonly TimeSpan GracePeriod = TimeSpan.FromDays(30);
 
     private const int Batch = 200;
+
+    /// <summary>The <c>AttachableId</c> of an attachment whose ticket was purged and whose file is still to be deleted.</summary>
+    private const int Detached = 0;
 
     private static readonly Dictionary<string, int> DaysMap = new(StringComparer.Ordinal)
     {
@@ -48,11 +54,16 @@ public class DataRetentionService
 
     private readonly EscalatedDbContext _db;
     private readonly SettingsService _settings;
+    private readonly IAttachmentStorage? _storage;
+    private readonly ILogger<DataRetentionService>? _logger;
 
-    public DataRetentionService(EscalatedDbContext db, SettingsService settings)
+    public DataRetentionService(EscalatedDbContext db, SettingsService settings, IAttachmentStorage? storage = null,
+        ILogger<DataRetentionService>? logger = null)
     {
         _db = db;
         _settings = settings;
+        _storage = storage;
+        _logger = logger;
     }
 
     /// <summary>The period in days for a setting value; null for <c>never</c> or anything unknown.</summary>
@@ -130,7 +141,7 @@ public class DataRetentionService
         {
             var expired = _db.Attachments.IgnoreQueryFilters().Where(a => a.CreatedAt < attachmentCutoff);
             attachments = await expired.CountAsync(ct);
-            if (!dryRun && attachments > 0) await expired.ExecuteDeleteAsync(ct);
+            if (!dryRun && attachments > 0) attachments = await DeleteAttachmentsAsync(expired, ct);
         }
 
         var auditLogs = 0;
@@ -147,11 +158,51 @@ public class DataRetentionService
         var grace = await GraceExpired().CountAsync(ct);
         if (!dryRun && grace > 0) await DeleteTicketsAsync(GraceExpired, ct);
 
+        // The files of the tickets removed above, and any an earlier run could not delete.
+        if (!dryRun) await DeleteAttachmentsAsync(_db.Attachments.IgnoreQueryFilters().Where(a => a.AttachableId == Detached), ct);
+
         var codes = _db.GuestVerifications.Where(v => v.ExpiresAt <= at);
         var guestCodes = await codes.CountAsync(ct);
         if (!dryRun && guestCodes > 0) await codes.ExecuteDeleteAsync(ct);
 
         return new RetentionPurgeReport(dryRun, force, closed, attachments, auditLogs, grace, guestCodes);
+    }
+
+    /// <summary>
+    /// Deletes attachments with their files, and returns how many. A row whose file could not be
+    /// deleted stays, for the next run.
+    /// </summary>
+    private async Task<int> DeleteAttachmentsAsync(IQueryable<Models.Attachment> query, CancellationToken ct)
+    {
+        var removed = 0;
+        var last = 0;
+        while (true)
+        {
+            var batch = await query.AsNoTracking().Where(a => a.Id > last).OrderBy(a => a.Id)
+                .Select(a => new { a.Id, a.Path, a.Disk }).Take(Batch).ToListAsync(ct);
+            if (batch.Count == 0) return removed;
+
+            foreach (var attachment in batch)
+            {
+                last = attachment.Id;
+                try
+                {
+                    // Only a file this storage wrote, and only its last row.
+                    if (_storage is not null && attachment.Disk == _storage.Name && attachment.Path.Length > 0
+                        && !await _db.Attachments.IgnoreQueryFilters().AnyAsync(a => a.Id != attachment.Id && a.Path == attachment.Path, ct))
+                    {
+                        await _storage.DeleteAsync(attachment.Path, ct);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger?.LogWarning(ex, "Attachment {AttachmentId}: the file could not be deleted.", attachment.Id);
+                    continue;
+                }
+
+                removed += await _db.Attachments.IgnoreQueryFilters().Where(a => a.Id == attachment.Id).ExecuteDeleteAsync(ct);
+            }
+        }
     }
 
     /// <summary>
@@ -171,10 +222,12 @@ public class DataRetentionService
             await using var transaction = await _db.Database.BeginTransactionAsync(ct);
             var replyIds = await _db.Replies.IgnoreQueryFilters().Where(r => ids.Contains(r.TicketId)).Select(r => r.Id).ToListAsync(ct);
 
+            // Files cannot be rolled back, so here the attachments only lose their owner. The rows
+            // stay until the files are deleted.
             await _db.Attachments.IgnoreQueryFilters()
                 .Where(a => (a.AttachableType.ToLower() == "ticket" && ids.Contains(a.AttachableId))
                     || (a.AttachableType.ToLower() == "reply" && replyIds.Contains(a.AttachableId)))
-                .ExecuteDeleteAsync(ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttachableId, Detached), ct);
             await _db.CustomFieldValues.IgnoreQueryFilters()
                 .Where(v => v.EntityType.ToLower() == "ticket" && ids.Contains(v.EntityId))
                 .ExecuteDeleteAsync(ct);
@@ -183,9 +236,18 @@ public class DataRetentionService
                 .ExecuteDeleteAsync(ct);
             await _db.TicketFollowers.IgnoreQueryFilters().Where(f => ids.Contains(f.TicketId)).ExecuteDeleteAsync(ct);
             await _db.SatisfactionRatings.IgnoreQueryFilters().Where(r => ids.Contains(r.TicketId)).ExecuteDeleteAsync(ct);
+            // The log rows stay as receipts: without them a redelivered email would open a new ticket.
             await _db.InboundEmails
-                .Where(i => i.TicketId != null && ids.Contains(i.TicketId.Value))
-                .ExecuteUpdateAsync(s => s.SetProperty(i => i.TicketId, (int?)null).SetProperty(i => i.ReplyId, (int?)null), ct);
+                .Where(i => (i.TicketId != null && ids.Contains(i.TicketId.Value)) || (i.ReplyId != null && replyIds.Contains(i.ReplyId.Value)))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(i => i.TicketId, (int?)null)
+                    .SetProperty(i => i.ReplyId, (int?)null)
+                    .SetProperty(i => i.FromEmail, string.Empty)
+                    .SetProperty(i => i.FromName, (string?)null)
+                    .SetProperty(i => i.ToEmail, (string?)null)
+                    .SetProperty(i => i.Subject, (string?)null)
+                    .SetProperty(i => i.BodyText, (string?)null)
+                    .SetProperty(i => i.BodyHtml, (string?)null), ct);
             await _db.Tickets.IgnoreQueryFilters()
                 .Where(t => t.MergedIntoId != null && ids.Contains(t.MergedIntoId.Value))
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.MergedIntoId, (int?)null), ct);

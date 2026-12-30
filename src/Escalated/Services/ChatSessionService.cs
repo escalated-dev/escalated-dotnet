@@ -129,10 +129,21 @@ public class ChatSessionService
             throw new InvalidOperationException("Chat session is not in a waiting state.");
 
         if (_access is not null && !await _access.AgentCanViewAsync(agentId, session.TicketId, ct)) throw new TicketAccessDeniedException();
+
+        // Two agents may both have read it as waiting: only the one whose update still finds it so gets the chat.
+        var now = DateTime.UtcNow;
+        var claimed = await _db.ChatSessions.Where(s => s.Id == sessionId && s.Status == "waiting")
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.Status, "active")
+                .SetProperty(c => c.AgentId, agentId)
+                .SetProperty(c => c.AcceptedAt, now), ct);
+        if (claimed == 0)
+            throw new InvalidOperationException("Chat session is not in a waiting state.");
+
         session.AgentId = agentId;
         session.Status = "active";
-        session.AcceptedAt = DateTime.UtcNow;
-        session.UpdatedAt = DateTime.UtcNow;
+        session.AcceptedAt = now;
+        session.UpdatedAt = now;
         _db.ChatSessions.Update(session);
 
         // Assign the ticket to the agent

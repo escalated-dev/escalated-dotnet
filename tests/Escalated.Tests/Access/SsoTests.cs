@@ -127,6 +127,7 @@ public class SsoTests
         public string Destination = Acs;
         public string Recipient = Acs;
         public string? InResponseTo;
+        public string? Cookie;
         public string Email = "known@example.com";
         public string AssertionId = "_a" + Guid.NewGuid().ToString("N");
         public DateTime NotBefore = DateTime.UtcNow.AddMinutes(-1);
@@ -189,7 +190,10 @@ public class SsoTests
         var deflated = Convert.FromBase64String(Uri.UnescapeDataString(Regex.Match(location, "SAMLRequest=([^&]+)").Groups[1].Value));
         using var inflate = new System.IO.Compression.DeflateStream(new MemoryStream(deflated), System.IO.Compression.CompressionMode.Decompress);
         var xml = new StreamReader(inflate).ReadToEnd();
-        return new SamlResponse { InResponseTo = Regex.Match(xml, "ID=\"([^\"]+)\"").Groups[1].Value };
+        var cookie = login.Headers.GetValues("Set-Cookie").Single(v => v.StartsWith("escalated_sso_saml_", StringComparison.Ordinal));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
+        return new SamlResponse { InResponseTo = Regex.Match(xml, "ID=\"([^\"]+)\"").Groups[1].Value, Cookie = cookie.Split(';')[0] };
     }
 
     private static async Task<HttpStatusCode> PostAcsAsync(Host host, string encoded)
@@ -209,8 +213,30 @@ public class SsoTests
         using var acs = await host.Server.Client.PostAsync("/support/sso/saml/acs",
             new FormUrlEncodedContent(new Dictionary<string, string> { ["SAMLResponse"] = response.Encoded() }));
         Assert.Equal(HttpStatusCode.Redirect, acs.StatusCode);
-        Assert.Equal("/support/agent", acs.Headers.Location!.ToString());
+        var complete = acs.Headers.Location!.ToString();
+        Assert.StartsWith("/support/sso/complete?token=", complete);
+        Assert.Empty(host.SignedIn);
+
+        async Task<HttpResponseMessage> CompleteAsync(string url, string? cookie)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (cookie is not null) request.Headers.Add("Cookie", cookie);
+            return await host.Server.Client.SendAsync(request);
+        }
+
+        // Another browser: no cookie, or the cookie of a sign-in of its own.
+        var elsewhere = await PendingAsync(host);
+        Assert.Equal(HttpStatusCode.Forbidden, (await CompleteAsync(complete, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await CompleteAsync(complete, elsewhere.Cookie)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await CompleteAsync("/support/sso/complete?token=forged", response.Cookie)).StatusCode);
+        Assert.Empty(host.SignedIn);
+
+        using var done = await CompleteAsync(complete, response.Cookie);
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        Assert.Equal("/support/agent", done.Headers.Location!.ToString());
         Assert.Equal(new[] { "10" }, host.SignedIn);
+        Assert.Equal(HttpStatusCode.Forbidden, (await CompleteAsync(complete, response.Cookie)).StatusCode);
+        Assert.Single(host.SignedIn);
 
         var metadata = await host.Server.Client.GetStringAsync("/support/sso/saml/metadata");
         Assert.Contains($"entityID=\"{Sp}\"", metadata);
@@ -482,6 +508,7 @@ public class SsoTests
         Assert.Equal(HttpStatusCode.NotFound, (await host.Server.Client.GetAsync("/support/sso/saml/metadata")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, await PostAcsAsync(host, "x"));
         Assert.Equal(HttpStatusCode.NotFound, (await host.Server.Client.GetAsync("/support/sso/oauth/callback")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await host.Server.Client.GetAsync("/support/sso/complete?token=x")).StatusCode);
     }
 
     [Fact]

@@ -31,21 +31,16 @@ public class NewsletterEspWebhookController : ControllerBase
     };
 
     private readonly NewsletterTracker _tracker;
-    private readonly EscalatedDbContext _db;
 
     public NewsletterEspWebhookController(NewsletterTracker tracker, EscalatedDbContext db)
     {
         _tracker = tracker;
-        _db = db;
     }
 
     [HttpPost("postmark")]
     public async Task<IActionResult> Postmark([FromBody] JsonElement body, CancellationToken ct)
     {
-        var token = await ResolveTokenAsync(
-            TokenFromMessageId(GetString(body, "MessageID") ?? string.Empty),
-            GetString(body, "Email"),
-            ct);
+        var token = TokenFromMessageId(GetString(body, "MessageID") ?? string.Empty);
 
         switch (GetString(body, "RecordType"))
         {
@@ -84,11 +79,7 @@ public class NewsletterEspWebhookController : ControllerBase
             messageId = messageIdEl.GetString() ?? string.Empty;
         }
 
-        var recipient = string.Empty;
-        if (eventData.TryGetProperty("recipient", out var recipientEl))
-            recipient = recipientEl.GetString() ?? string.Empty;
-
-        var token = await ResolveTokenAsync(TokenFromMessageId(messageId), recipient, ct);
+        var token = TokenFromMessageId(messageId);
 
         switch (GetString(eventData, "event"))
         {
@@ -133,21 +124,13 @@ public class NewsletterEspWebhookController : ControllerBase
         }
 
         var messageId = string.Empty;
-        var recipient = string.Empty;
         if (message.TryGetProperty("mail", out var mail))
         {
             if (mail.TryGetProperty("messageId", out var messageIdEl))
                 messageId = messageIdEl.GetString() ?? string.Empty;
-
-            if (mail.TryGetProperty("destination", out var destinations) &&
-                destinations.ValueKind == JsonValueKind.Array &&
-                destinations.GetArrayLength() > 0)
-            {
-                recipient = destinations[0].GetString() ?? string.Empty;
-            }
         }
 
-        var token = await ResolveTokenAsync(TokenFromMessageId(messageId), recipient, ct);
+        var token = TokenFromMessageId(messageId);
 
         var eventType = GetString(message, "eventType") ?? GetString(message, "notificationType");
         switch (eventType)
@@ -193,8 +176,7 @@ public class NewsletterEspWebhookController : ControllerBase
         foreach (var evt in body.EnumerateArray())
         {
             var messageId = GetString(evt, "smtp-id") ?? GetString(evt, "sg_message_id") ?? string.Empty;
-            var recipient = GetString(evt, "email") ?? string.Empty;
-            var token = await ResolveTokenAsync(TokenFromMessageId(messageId), recipient, ct);
+            var token = TokenFromMessageId(messageId);
 
             switch (GetString(evt, "event"))
             {
@@ -219,26 +201,11 @@ public class NewsletterEspWebhookController : ControllerBase
         return Ok(new { ok = true });
     }
 
-    private async Task<string> ResolveTokenAsync(string token, string? recipientEmail, CancellationToken ct)
-    {
-        if (!string.IsNullOrWhiteSpace(token))
-            return token;
-
-        if (string.IsNullOrWhiteSpace(recipientEmail))
-            return string.Empty;
-
-        // TODO: Outbound sender does not yet tag all ESP payloads with X-Escalated tracking metadata;
-        // fall back to the recipient's most recent delivery when Message-ID parsing fails.
-        var normalized = Contact.NormalizeEmail(recipientEmail);
-        var delivery = await _db.NewsletterDeliveries
-            .Where(d => d.EmailAtSend == normalized)
-            .OrderByDescending(d => d.Id)
-            .Select(d => d.TrackingToken)
-            .FirstOrDefaultAsync(ct);
-
-        return delivery ?? string.Empty;
-    }
-
+    /// <summary>
+    /// The delivery an event is about, from the Message-ID the newsletter was sent with
+    /// (<c>n-{newsletter}-{token}@...</c>). Never from the recipient's address: anyone can post
+    /// here, and an address is no proof of having sent the mail.
+    /// </summary>
     private static string TokenFromMessageId(string messageId)
     {
         var match = MessageIdTokenRegex.Match(messageId);

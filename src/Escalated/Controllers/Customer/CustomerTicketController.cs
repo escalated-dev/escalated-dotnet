@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Escalated.Configuration;
 using Escalated.Data;
+using Escalated.Dtos;
 using Escalated.Enums;
 using Escalated.Extensions;
 using Escalated.Services;
@@ -39,10 +40,15 @@ public class CustomerTicketController : ControllerBase
         // The signed-in customer's own tickets, whatever requesterId the query carries.
         filters ??= new TicketListFilters();
         filters.RequesterId = requesterId;
+        // Filters on staff-only state would tell the customer what the response leaves out.
+        filters.AssignedTo = null;
+        filters.Unassigned = null;
+        filters.SlaBreach = null;
+        filters.SlaAtRisk = null;
+        filters.FollowedBy = null;
+        filters.UnreadFor = null;
         var (items, totalCount) = await _ticketService.ListAsync(filters, page, perPage);
-        foreach (var ticket in items)
-            ticket.PopulateComputedFields();
-        return Ok(new { data = items, total = totalCount, page, perPage });
+        return Ok(new { data = items.Select(t => CustomerTicketResponse.From(t)), total = totalCount, page, perPage });
     }
 
     [HttpPost]
@@ -72,7 +78,7 @@ public class CustomerTicketController : ControllerBase
             ticketType: request.TicketType);
         await customFields.ApplyTicketAsync(ticket.Id, plan);
 
-        return Ok(ticket);
+        return Ok(CustomerTicketResponse.From(ticket));
     }
 
     [HttpGet("{id:int}")]
@@ -81,11 +87,9 @@ public class CustomerTicketController : ControllerBase
         if (this.CurrentUserId() is not { } requesterId) return Unauthorized();
 
         var ticket = await _db.Tickets
-            .Include(t => t.Replies.OrderByDescending(r => r.CreatedAt))
-            .Include(t => t.Tags)
+            .Include(t => t.Replies.Where(r => !r.IsInternalNote && (r.Type == null || r.Type != "note"))
+                .OrderByDescending(r => r.CreatedAt))
             .Include(t => t.Department)
-            .Include(t => t.SlaPolicy)
-            .Include(t => t.Activities.OrderByDescending(a => a.CreatedAt).Take(20))
             .Include(t => t.SatisfactionRating)
             .Include(t => t.ChatSessions)
             .Include(t => t.LinksAsParent).ThenInclude(l => l.ChildTicket)
@@ -100,38 +104,12 @@ public class CustomerTicketController : ControllerBase
 
         await _db.LoadAttachmentsAsync(ticket);
         ticket.PopulateAttachmentUrls(Request);
-        ticket.PopulateComputedFields();
 
-        // Chat messages: replies that belong to the active chat session's ticket
-        if (ticket.ChatSessionId != null)
-        {
-            ticket.ChatMessages = ticket.Replies
-                .OrderBy(r => r.CreatedAt)
-                .Select(r => new
-                {
-                    id = r.Id,
-                    body = r.Body,
-                    author_type = r.AuthorType,
-                    author_id = r.AuthorId,
-                    created_at = r.CreatedAt
-                });
-        }
+        var requesterTicketCount = await _db.Tickets
+            .CountAsync(t => t.RequesterType == ticket.RequesterType && t.RequesterId == ticket.RequesterId);
 
-        // Requester ticket count
-        if (ticket.RequesterId != null)
-        {
-            ticket.RequesterTicketCount = await _db.Tickets
-                .CountAsync(t => t.RequesterType == ticket.RequesterType
-                              && t.RequesterId == ticket.RequesterId);
-        }
-        else if (ticket.GuestEmail != null)
-        {
-            ticket.RequesterTicketCount = await _db.Tickets
-                .CountAsync(t => t.GuestEmail == ticket.GuestEmail);
-        }
-
-        ticket.CustomFields = await new CustomFieldService(_db).TicketValuesAsync(ticket.Id);
-        return Ok(ticket);
+        return Ok(CustomerTicketResponse.From(ticket, withChatMessages: true, requesterTicketCount,
+            await new CustomFieldService(_db).TicketValuesAsync(ticket.Id)));
     }
 
     [HttpPost("{id:int}/reply")]
@@ -146,7 +124,7 @@ public class CustomerTicketController : ControllerBase
             return Forbid();
 
         var reply = await _ticketService.AddReplyAsync(ticket, request.Body, requesterId);
-        return Ok(reply);
+        return Ok(CustomerReplyResponse.From(reply, ticket.RequesterId));
     }
 
     [HttpPost("{id:int}/close")]
@@ -162,7 +140,7 @@ public class CustomerTicketController : ControllerBase
         if (ticket.RequesterId != requesterId) return Forbid();
 
         ticket = await _ticketService.ChangeStatusAsync(ticket, TicketStatus.Closed, requesterId);
-        return Ok(ticket);
+        return Ok(CustomerTicketResponse.From(ticket));
     }
 
     [HttpPost("{id:int}/reopen")]
@@ -175,7 +153,7 @@ public class CustomerTicketController : ControllerBase
         if (ticket.RequesterId != requesterId) return Forbid();
 
         ticket = await _ticketService.ChangeStatusAsync(ticket, TicketStatus.Reopened, requesterId);
-        return Ok(ticket);
+        return Ok(CustomerTicketResponse.From(ticket));
     }
 }
 

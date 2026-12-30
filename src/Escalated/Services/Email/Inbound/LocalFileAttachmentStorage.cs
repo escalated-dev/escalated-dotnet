@@ -50,4 +50,16 @@ public class LocalFileAttachmentStorage : IAttachmentStorage
         }
         return fullPath;
     }
+
+    /// <summary>Deletes a stored file. Only inside <see cref="Root"/>; any other path is left alone.</summary>
+    public Task<bool> DeleteAsync(string path, CancellationToken ct = default)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Root)) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(path);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!full.StartsWith(root, comparison)) return Task.FromResult(false);
+
+        if (File.Exists(full)) File.Delete(full);
+        return Task.FromResult(true);
+    }
 }

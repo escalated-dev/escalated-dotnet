@@ -51,7 +51,7 @@ public class NewsletterPublicController : ControllerBase
     }
 
     [HttpGet("c/{token}")]
-    public async Task<IActionResult> Click(string token, [FromQuery] string? u, CancellationToken ct)
+    public async Task<IActionResult> Click(string token, [FromQuery] string? u, CancellationToken ct, [FromQuery] string? s = null)
     {
         string destination;
         try
@@ -63,9 +63,33 @@ public class NewsletterPublicController : ControllerBase
             return Redirect("/");
         }
 
+        if (!_renderer.IsSignedLink(token, destination, s) && !await NewsletterContainsAsync(token, destination, ct))
+        {
+            return new ContentResult
+            {
+                StatusCode = 404,
+                ContentType = "text/html",
+                Content = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Link unavailable</title></head><body><p>This link is no longer available.</p></body></html>""",
+            };
+        }
+
         await _tracker.RecordClickAsync(token, destination, ct);
         return Redirect(destination);
     }
+
+    /// <summary>Mail sent before links were signed: redirect only to a link that newsletter has.</summary>
+    private async Task<bool> NewsletterContainsAsync(string token, string destination, CancellationToken ct)
+    {
+        var delivery = await DeliveryWithNewsletterAsync(token, ct);
+        return delivery?.Newsletter is not null && delivery.Contact is not null
+            && _renderer.ContainsLink(destination, delivery, delivery.Newsletter, delivery.Contact, delivery.Newsletter.Template);
+    }
+
+    private Task<NewsletterDelivery?> DeliveryWithNewsletterAsync(string token, CancellationToken ct) =>
+        _db.NewsletterDeliveries
+            .Include(d => d.Newsletter)!.ThenInclude(n => n!.Template)
+            .Include(d => d.Contact)
+            .SingleOrDefaultAsync(d => d.TrackingToken == token, ct);
 
     [HttpGet("u/{token}")]
     public async Task<IActionResult> UnsubscribeShow(string token, CancellationToken ct)
@@ -103,10 +127,7 @@ public class NewsletterPublicController : ControllerBase
     [HttpGet("v/{token}")]
     public async Task<IActionResult> View(string token, CancellationToken ct)
     {
-        var delivery = await _db.NewsletterDeliveries
-            .Include(d => d.Newsletter)!.ThenInclude(n => n!.Template)
-            .Include(d => d.Contact)
-            .SingleOrDefaultAsync(d => d.TrackingToken == token, ct);
+        var delivery = await DeliveryWithNewsletterAsync(token, ct);
 
         if (delivery?.Newsletter is null || delivery.Contact is null)
         {
@@ -115,7 +136,7 @@ public class NewsletterPublicController : ControllerBase
                 "text/html");
         }
 
-        var html = _renderer.Render(
+        var html = _renderer.RenderForBrowser(
             delivery,
             delivery.Newsletter,
             delivery.Contact,

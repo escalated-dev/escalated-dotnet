@@ -82,7 +82,7 @@ public class TicketResponseSerializationTests
         // The props the shared frontend reads keep their names.
         Assert.True(ticket.TryGetProperty("requester_name", out _));
         Assert.True(ticket.TryGetProperty("last_reply_at", out _));
-        Assert.True(ticket.TryGetProperty("is_snoozed", out _));
+        Assert.Equal(caller != "customer", ticket.TryGetProperty("is_snoozed", out _));
 
         if (method == "GET")
         {
@@ -92,7 +92,7 @@ public class TicketResponseSerializationTests
             Assert.False(reply.TryGetProperty("ticket", out _), "a reply inside a ticket does not embed the ticket again");
             Assert.Equal("Billing", ticket.GetProperty("department").GetProperty("name").GetString());
             Assert.False(ticket.GetProperty("department").TryGetProperty("tickets", out _));
-            Assert.NotEmpty(ticket.GetProperty("activities").EnumerateArray());
+            Assert.Equal(caller != "customer", ticket.GetProperty("activities").EnumerateArray().Any());
         }
     }
 
@@ -138,5 +138,68 @@ public class TicketResponseSerializationTests
         });
 
         return id;
+    }
+
+    [Theory]
+    [InlineData("GET", "/support/tickets/{id}")]
+    [InlineData("GET", "/support/tickets")]
+    [InlineData("POST", "/support/tickets")]
+    [InlineData("POST", "/support/tickets/{id}/reply")]
+    [InlineData("POST", "/support/tickets/{id}/close")]
+    [InlineData("POST", "/support/tickets/{id}/reopen")]
+    public async Task CustomerEndpoints_ReturnNothingThatIsForStaff(string method, string path)
+    {
+        await using var host = await EscalatedTestHost.StartAsync();
+        var ticketId = await SeedTicketGraphAsync(host);
+        await host.SeedAsync(async db =>
+        {
+            var ticket = await db.Tickets.FindAsync(ticketId);
+            ticket!.AssignedTo = "staff-secret-agent";
+            ticket.Metadata = "{\"k\":\"staff-secret-metadata\"}";
+            if (path.EndsWith("/reopen")) ticket.Status = TicketStatus.Closed;
+            var other = new Ticket { Reference = "ESC-OTHER", Subject = "staff-secret-other-ticket", RequesterId = "bob" };
+            var own = new Ticket { Reference = "ESC-OWN", Subject = "My second ticket", RequesterId = Requester };
+            db.Tickets.AddRange(other, own);
+            await db.SaveChangesAsync();
+            db.TicketLinks.AddRange(new TicketLink { ParentTicketId = ticketId, ChildTicketId = other.Id },
+                new TicketLink { ParentTicketId = own.Id, ChildTicketId = ticketId });
+            db.ChatSessions.Add(new ChatSession { TicketId = ticketId, Status = "active", AgentId = "staff-secret-agent" });
+            db.Replies.AddRange(
+                new Reply { TicketId = ticketId, Body = "staff-secret-note", AuthorId = "staff-secret-agent", IsInternalNote = true, Type = "note" },
+                new Reply { TicketId = ticketId, Body = "Public answer", AuthorId = "staff-secret-agent", AuthorType = "agent", Type = "reply" });
+            await db.SaveChangesAsync();
+        });
+        var client = host.ClientFor(Requester);
+        var url = path.Replace("{id}", ticketId.ToString());
+
+        var response = method == "GET" ? await client.GetAsync(url) : await client.PostAsJsonAsync(url, new { subject = "New", body = "Thanks" });
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+        Assert.DoesNotContain("staff-secret", body);
+        foreach (var field in new[] { "assignedTo", "assignee", "metadata", "slaPolicy", "linksAsParent", "chatSessions", "sideConversations", "guestToken", "mergedInto" })
+        {
+            Assert.DoesNotContain("\"" + field, body, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (path == "/support/tickets/{id}")
+        {
+            var ticket = JsonDocument.Parse(body).RootElement;
+            Assert.Equal(2, ticket.GetProperty("replies").GetArrayLength());
+            Assert.Equal(new[] { "First reply", "Public answer" },
+                ticket.GetProperty("chat_messages").EnumerateArray().Select(m => m.GetProperty("body").GetString()).Order());
+            Assert.Equal("ESC-OWN", Assert.Single(ticket.GetProperty("related_tickets").EnumerateArray()).GetProperty("reference").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task CustomerIndex_IgnoresFiltersOnStaffOnlyState()
+    {
+        await using var host = await EscalatedTestHost.StartAsync();
+        await SeedTicketGraphAsync(host);
+
+        var list = await host.ClientFor(Requester).GetFromJsonAsync<JsonElement>("/support/tickets?assignedTo=agent-2");
+
+        Assert.Equal(1, list.GetProperty("total").GetInt32());
     }
 }

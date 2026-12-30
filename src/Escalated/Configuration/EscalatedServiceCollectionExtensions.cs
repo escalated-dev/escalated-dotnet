@@ -334,6 +334,8 @@ public static class EscalatedServiceCollectionExtensions
             return new NewsletterRenderer(new NewsletterRendererOptions
             {
                 BaseUrl = newsletter.BaseUrl,
+                LinkProtector = provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()?
+                    .CreateProtector("Escalated.Newsletters.Click"),
                 DefaultTheme = newsletter.DefaultTheme,
                 TrackingEnabled = newsletter.TrackingEnabled,
                 ThemesDir = newsletter.ThemesDir

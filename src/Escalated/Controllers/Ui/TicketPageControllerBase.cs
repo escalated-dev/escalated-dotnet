@@ -465,6 +465,11 @@ public abstract class TicketPageControllerBase : ControllerBase
             return UiResults.Back(HttpContext, ShowUrl(ticket), errors: new Dictionary<string, string> { ["macro_id"] = "The selected macro is invalid." });
         }
 
+        if (!await _macros.MayApplyAsync(macro, userId, ct))
+        {
+            return StatusCode(403, new { message = "This action is unauthorized." });
+        }
+
         await _macros.ApplyAsync(macro, ticket, userId, ct);
         return UiResults.Back(HttpContext, ShowUrl(ticket), success: $"Macro \"{macro.Name}\" applied.");
     }

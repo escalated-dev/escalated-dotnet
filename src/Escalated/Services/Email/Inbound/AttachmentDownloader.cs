@@ -288,4 +288,12 @@ public interface IAttachmentStorage
     /// or key that can later be used to retrieve it.
     /// </summary>
     Task<string> PutAsync(string filename, Stream content, string contentType, CancellationToken ct = default);
+
+    /// <summary>
+    /// Delete a file <see cref="PutAsync"/> stored, by the path it returned. True once the file is
+    /// gone, also when it already was; false when this storage does not delete the path, which
+    /// leaves the file to the host. Throw when it should have worked: data retention then keeps
+    /// the attachment's row and tries again on its next run.
+    /// </summary>
+    Task<bool> DeleteAsync(string path, CancellationToken ct = default) => Task.FromResult(false);
 }

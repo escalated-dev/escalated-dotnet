@@ -200,8 +200,11 @@ public class AgentTicketController : ControllerBase
         var ticket = await _ticketService.FindByIdAsync(id);
         if (ticket == null) return NotFound();
 
-        var macro = await _db.Macros.FindAsync(request.MacroId);
+        // Unknown, or another person's private macro: the same answer.
+        var macro = await MacroService.UsableBy(_db.Macros, causerId).FirstOrDefaultAsync(m => m.Id == request.MacroId);
         if (macro == null) return NotFound("Macro not found.");
+        if (!await _macroService.MayApplyAsync(macro, causerId))
+            return StatusCode(403, new { message = "This action is unauthorized." });
 
         ticket = await _macroService.ApplyAsync(macro, ticket, causerId);
         return Ok(ticket);
