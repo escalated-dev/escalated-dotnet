@@ -190,7 +190,7 @@ public class DataRetentionService
             var paths = files.Select(f => f.Key).ToList();
             var users = paths.Count == 0 ? null : (await _db.Attachments.IgnoreQueryFilters().AsNoTracking()
                 .Where(a => a.Disk == disk && paths.Contains(a.Path)).Select(a => new { a.Id, a.Path }).ToListAsync(ct))
-                .ToLookup(a => a.Path, a => a.Id, StringComparer.OrdinalIgnoreCase);
+                .ToLookup(a => a.Path, a => a.Id);
 
             var kept = new HashSet<int>();
             foreach (var file in files)

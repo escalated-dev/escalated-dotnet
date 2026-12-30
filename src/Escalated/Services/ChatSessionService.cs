@@ -131,10 +131,21 @@ public class ChatSessionService
         if (_access is not null && !await _access.AgentCanViewAsync(agentId, session.TicketId, ct)) throw new TicketAccessDeniedException();
 
         // Two agents may both have read it as waiting: only the one whose update still finds it so gets
-        // the chat. The ticket is assigned with it or not at all.
+        // the chat. The ticket is assigned with it or not at all. Through the execution strategy, so
+        // hosts that retry transient failures can use it.
+        await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => ClaimAsync(session, agentId, token), ct);
+        _db.ChangeTracker.AcceptAllChanges();
+
+        await _events.DispatchAsync(new ChatSessionAcceptedEvent(session, agentId), ct);
+
+        return session;
+    }
+
+    private async Task ClaimAsync(ChatSession session, string agentId, CancellationToken ct)
+    {
         await using var transaction = _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
         var now = DateTime.UtcNow;
-        var claimed = await _db.ChatSessions.Where(s => s.Id == sessionId && s.Status == "waiting")
+        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id && s.Status == "waiting")
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, "active")
                 .SetProperty(c => c.AgentId, agentId)
@@ -152,13 +163,11 @@ public class ChatSessionService
             _db.Tickets.Update(ticket);
         }
 
-        await _db.SaveChangesAsync(ct);
-        if (transaction is not null) await transaction.CommitAsync(ct);
+        // The changes stay pending until the commit, so a second attempt saves them again. The session
+        // is read before it, so the event tells what this agent accepted and not what came after.
+        await _db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
         await _db.Entry(session).ReloadAsync(ct);
-
-        await _events.DispatchAsync(new ChatSessionAcceptedEvent(session, agentId), ct);
-
-        return session;
+        if (transaction is not null) await transaction.CommitAsync(ct);
     }
 
     /// <summary>

@@ -171,7 +171,9 @@ answers 404; a provider's routes answer 404 while another is chosen.
   live in `escalated_sso_message_ids` (migration `SsoMessageIds`). The consumer
   sends the browser on to `sso/complete` with a data-protected link that works
   once, for two minutes, and only with the cookie `sso/login` set
-  (`escalated_sso_saml_...`). IdP-initiated responses have no such cookie and
+  (`escalated_sso_saml_...`). A host that starts the sign-in itself redirects to
+  `await sso.SamlLoginUrlAsync(HttpContext.Response)` (`SsoService`), which sets
+  that cookie; the overload taking the request does not. IdP-initiated responses have no such cookie and
   sign in at the consumer.
 - **OAuth 2 / OIDC** (Duende.IdentityModel): authorization code with a
   single-use `state` and a PKCE (`S256`) verifier kept in a data-protected

@@ -170,12 +170,26 @@ public class AdminNewsletterController : ControllerBase
             await _permissions.RequireAsync(HttpContext, "newsletters.send", ct);
 
         // Saved and planned together, and only if the newsletter is still what was checked above:
-        // the dispatcher may have started sending it meanwhile.
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-        if (await _db.Newsletters.Where(n => n.Id == entity.Id && n.Status == entity.Status)
-                .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, DateTime.UtcNow), ct) == 0)
-            return UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
+        // the dispatcher may have started sending it meanwhile. Through the execution strategy, so
+        // hosts that retry transient failures can use it.
+        var status = entity.Status;
+        var saved = await _db.Database.CreateExecutionStrategy()
+            .ExecuteAsync(token => SaveAndPlanAsync(newsletter, status, data, token), ct);
+        return saved
+            ? NewsletterHttp.Redirect(this, $"/admin/newsletters/{newsletter}")
+            : UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
+    }
 
+    private async Task<bool> SaveAndPlanAsync(int newsletter, string status, NewsletterEntity data, CancellationToken ct)
+    {
+        // Each attempt starts from the database: nothing of a failed one may be saved again.
+        _db.ChangeTracker.Clear();
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        if (await _db.Newsletters.Where(n => n.Id == newsletter && n.Status == status)
+                .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, DateTime.UtcNow), ct) == 0)
+            return false;
+
+        var entity = await FindNewsletterAsync(newsletter, ct);
         entity.Subject = data.Subject;
         entity.FromEmail = data.FromEmail;
         entity.FromName = data.FromName;
@@ -192,7 +206,7 @@ public class AdminNewsletterController : ControllerBase
         if (entity.Status == "sending")
             await _planner.PlanAsync(entity, ct);
         await transaction.CommitAsync(ct);
-        return NewsletterHttp.Redirect(this, $"/admin/newsletters/{entity.Id}");
+        return true;
     }
 
     [HttpDelete("{newsletter:int}")]

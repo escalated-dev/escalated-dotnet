@@ -501,4 +501,34 @@ public class NotificationEmailTests
 
         Assert.Contains("agent5@example.com", mail.To);
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("support-lead")]
+    public async Task StaffKeepTheirMail_WhenAHostsPolicyUsesTheBuiltInRequirementsItsOwnWay(string? role)
+    {
+        var mail = new RecordingTransport();
+        await using var host = await EscalatedTestHost.StartAsync(null, services =>
+        {
+            services.AddSingleton<IEscalatedMailTransport>(mail);
+            services.AddSingleton<IUserDirectory, Directory>();
+            services.AddAuthorization(o => o.AddPolicy(Escalated.Authorization.EscalatedPolicies.Agent, p =>
+            {
+                p.RequireAuthenticatedUser();
+                if (role is not null) p.AddRequirements(new Escalated.Authorization.EscalatedUserRequirement(), new Escalated.Authorization.EscalatedRoleRequirement(role));
+            }));
+        });
+        if (role is not null)
+        {
+            await host.GrantRoleAsync(Agent, role);
+            await host.GrantRoleAsync(OtherAgent, role);
+        }
+
+        var id = await CustomerTicketAsync(host, Agent);
+
+        var response = await host.ClientFor(OtherAgent).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Contains("agent5@example.com", mail.To);
+    }
 }

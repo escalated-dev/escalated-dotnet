@@ -235,12 +235,40 @@ public class SsoService
 
     // --- SAML ---
 
-    /// <summary>The IdP sign-in URL for a new AuthnRequest (HTTP-Redirect binding); its ID is stored server side.</summary>
+    /// <summary>
+    /// Starts a SAML sign-in: the IdP sign-in URL for a new AuthnRequest, with the cookie on
+    /// <paramref name="response"/> that lets this browser, and no other, finish it at <c>sso/complete</c>.
+    /// Redirect the same response to the URL.
+    /// </summary>
+    public async Task<string> SamlLoginUrlAsync(HttpResponse response, CancellationToken ct = default)
+    {
+        var request = response.HttpContext.Request;
+        var (url, requestId) = await SamlStartAsync(request, ct);
+        // A cookie of its own per request, so two tabs work.
+        response.Cookies.Append(SamlCookie(requestId), "1", new CookieOptions
+        {
+            Path = "/",
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = request.IsHttps,
+            MaxAge = TimeSpan.FromMinutes(12),
+            IsEssential = true,
+        });
+        return url;
+    }
+
+    internal static string SamlCookie(string requestId) =>
+        "escalated_sso_saml_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(requestId)))[..32].ToLowerInvariant();
+
+    /// <summary>
+    /// The IdP sign-in URL for a new AuthnRequest (HTTP-Redirect binding); its ID is stored server side.
+    /// This sets no cookie, so the sign-in cannot be finished: to send a browser there, use
+    /// <see cref="SamlLoginUrlAsync(HttpResponse, CancellationToken)"/>.
+    /// </summary>
     public async Task<string> SamlLoginUrlAsync(HttpRequest request, CancellationToken ct = default) =>
         (await SamlStartAsync(request, ct)).Url;
 
-    /// <summary>As <see cref="SamlLoginUrlAsync"/>, with the request's ID, for the browser that starts the sign-in to keep.</summary>
-    public async Task<(string Url, string RequestId)> SamlStartAsync(HttpRequest request, CancellationToken ct = default)
+    private async Task<(string Url, string RequestId)> SamlStartAsync(HttpRequest request, CancellationToken ct = default)
     {
         var config = await ConfigAsync(ct);
         IdpCertificate(config["sso_certificate"]);

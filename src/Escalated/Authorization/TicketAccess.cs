@@ -78,12 +78,9 @@ public sealed class TicketAccess
         if (options.TicketAccessUserResolver is null)
         {
             if (policies is null) return false;
-            foreach (var name in new[] { EscalatedPolicies.Admin, EscalatedPolicies.Agent })
-            {
-                var policy = await policies.GetPolicyAsync(name);
-                if (policy is null || !policy.Requirements.All(r => r is EscalatedUserRequirement or EscalatedRoleRequirement
-                    or Microsoft.AspNetCore.Authorization.Infrastructure.DenyAnonymousAuthorizationRequirement)) return false;
-            }
+            if (!IsBuiltIn(await policies.GetPolicyAsync(EscalatedPolicies.Admin), AdminUsersController.AdminRoleSlug)
+                || !IsBuiltIn(await policies.GetPolicyAsync(EscalatedPolicies.Agent), AdminUsersController.AgentRoleSlug, AdminUsersController.AdminRoleSlug))
+                return false;
 
             // The built-in policies ask the role table. The id is known already: a host's UserIdResolver
             // may read a claim that a principal made from the id does not have.
@@ -94,6 +91,13 @@ public sealed class TicketAccess
         var user = await PrincipalAsync(userId);
         return !await IsAgentAsync(user) && !await IsAdminAsync(user);
     }
+
+    /// <summary>Exactly the policy that <c>AddEscalated</c> adds: a host's own may use the same requirements for less or more.</summary>
+    private static bool IsBuiltIn(AuthorizationPolicy? policy, params string[] roles) =>
+        policy is { Requirements.Count: 3 }
+        && policy.Requirements.OfType<Microsoft.AspNetCore.Authorization.Infrastructure.DenyAnonymousAuthorizationRequirement>().Any()
+        && policy.Requirements.OfType<EscalatedUserRequirement>().Any()
+        && policy.Requirements.OfType<EscalatedRoleRequirement>().Any(r => r.RoleSlugs.ToHashSet().SetEquals(roles));
 
     public async Task<T> ForUserAsync<T>(ClaimsPrincipal user, Func<Task<T>> work, CancellationToken ct = default)
     {

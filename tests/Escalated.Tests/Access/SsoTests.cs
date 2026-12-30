@@ -8,14 +8,17 @@ using System.Text.RegularExpressions;
 using System.Web;
 using System.Xml;
 using Escalated.Authorization;
+using Escalated.Configuration;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
@@ -217,7 +220,7 @@ public class SsoTests
             new FormUrlEncodedContent(new Dictionary<string, string> { ["SAMLResponse"] = response.Encoded() }));
         Assert.Equal(HttpStatusCode.Redirect, acs.StatusCode);
         var complete = acs.Headers.Location!.ToString();
-        Assert.StartsWith("/support/sso/complete?token=", complete);
+        Assert.StartsWith("http://localhost/support/sso/complete?token=", complete);
         Assert.Empty(host.SignedIn);
 
         async Task<HttpResponseMessage> CompleteAsync(string url, string? cookie)
@@ -669,5 +672,40 @@ public class SsoTests
         await JwtAsync(host);
         using var response = await JwtSignInAsync(host, Token("stranger@example.com"));
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Saml_TheSignInIsFinishedAtTheConfiguredBaseUrl()
+    {
+        var host = await StartAsync();
+        await using var _ = host.Server;
+        await SamlAsync(host, IdpCertificate);
+        host.Server.Services.GetRequiredService<IOptions<EscalatedOptions>>().Value.Sso.BaseUrl = "https://example.com/helpdesk";
+        var pending = await PendingAsync(host);
+        pending.Destination = pending.Recipient = "https://example.com/helpdesk/support/sso/saml/acs";
+        pending.Audience = "https://example.com/helpdesk/support/sso/saml/metadata";
+
+        using var acs = await host.Server.Client.PostAsync("/support/sso/saml/acs",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["SAMLResponse"] = pending.Encoded() }));
+
+        Assert.StartsWith("https://example.com/helpdesk/support/sso/complete?token=", acs.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task Saml_AHostThatStartsTheSignInItselfAlsoSetsTheCookie()
+    {
+        var host = await StartAsync();
+        await using var _ = host.Server;
+        await SamlAsync(host, IdpCertificate);
+        using var scope = host.Server.Services.CreateScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        (context.Request.Scheme, context.Request.Host) = ("https", new HostString("example.com"));
+
+        var url = await scope.ServiceProvider.GetRequiredService<SsoService>().SamlLoginUrlAsync(context.Response);
+
+        Assert.StartsWith("https://idp.example.com/sso?SAMLRequest=", url);
+        var cookie = Assert.Single(context.Response.Headers.SetCookie)!;
+        Assert.StartsWith("escalated_sso_saml_", cookie);
+        Assert.Contains("secure", cookie);
     }
 }

@@ -37,7 +37,6 @@ public class SsoController : ControllerBase
 {
     internal const string OAuthCookie = "escalated_sso_oauth";
     private const string OAuthPurpose = "Escalated.Sso.OAuth";
-    internal const string SamlCookiePrefix = "escalated_sso_saml_";
     private const string SamlPurpose = "Escalated.Sso.Saml.Handoff";
 
     /// <summary>How long the link from the assertion consumer to <see cref="Complete"/> works.</summary>
@@ -73,18 +72,7 @@ public class SsoController : ControllerBase
             switch (await _sso.ProviderAsync(ct))
             {
                 case "saml":
-                    var (url, requestId) = await _sso.SamlStartAsync(Request, ct);
-                    // Only this browser may finish the sign-in. A cookie of its own per request, so two tabs work.
-                    Response.Cookies.Append(SamlCookie(requestId), "1", new CookieOptions
-                    {
-                        Path = "/",
-                        HttpOnly = true,
-                        SameSite = SameSiteMode.Lax,
-                        Secure = Request.IsHttps,
-                        MaxAge = TimeSpan.FromMinutes(12),
-                        IsEssential = true,
-                    });
-                    return Redirect(url);
+                    return Redirect(await _sso.SamlLoginUrlAsync(Response, ct));
                 case "oauth":
                     var start = await _sso.OAuthStartAsync(Request, ct);
                     // state and the PKCE verifier, bound to this browser, single use.
@@ -128,9 +116,8 @@ public class SsoController : ControllerBase
             // The IdP's cross-site POST carries no SameSite=Lax cookie; the GET it is sent on to does.
             var sealedIdentity = SamlProtector.Protect(
                 JsonSerializer.Serialize(new Handoff(identity.RequestId, identity.Email, identity.Name, identity.Role)), HandoffLifetime);
-            var path = Request.Path.Value!.TrimEnd('/');
             Response.Headers.CacheControl = "no-store";
-            return Redirect($"{Request.PathBase}{path[..^"saml/acs".Length]}complete?token={Uri.EscapeDataString(sealedIdentity)}");
+            return Redirect($"{_sso.Url(Request, "/complete")}?token={Uri.EscapeDataString(sealedIdentity)}");
         }
         catch (SsoException refused)
         {
@@ -161,7 +148,7 @@ public class SsoController : ControllerBase
                 throw new SsoException("SAML refused: the sign-in link is not valid or has expired.");
             }
 
-            var cookie = SamlCookie(handoff.RequestId);
+            var cookie = SsoService.SamlCookie(handoff.RequestId);
             if (!Request.Cookies.ContainsKey(cookie))
             {
                 throw new SsoException("SAML refused: this browser did not start the sign-in.");
@@ -182,9 +169,6 @@ public class SsoController : ControllerBase
     }
 
     private ITimeLimitedDataProtector SamlProtector => _protection.CreateProtector(SamlPurpose).ToTimeLimitedDataProtector();
-
-    private static string SamlCookie(string requestId) =>
-        SamlCookiePrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(requestId)))[..32].ToLowerInvariant();
 
     [HttpGet("oauth/callback")]
     public async Task<IActionResult> OAuthCallback([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error,

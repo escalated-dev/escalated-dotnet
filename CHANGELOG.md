@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An API token can only be given to staff. With roles and permissions on, its owner may not hold
   a permission that the person creating it lacks.
 - A SAML sign-in finishes only in the browser that started it, at the new `sso/complete` route.
-  IdP-initiated sign-in, where allowed, works as before.
+  IdP-initiated sign-in, where allowed, works as before. If your own code starts the sign-in, call
+  `SsoService.SamlLoginUrlAsync` with the `HttpResponse`: it also sets the cookie that the browser
+  needs to finish. The overload with the `HttpRequest` returns only the URL.
 - Newsletter webhooks find the delivery by its Message-ID only, no longer by the recipient's
   address. For bounces and complaints to be recorded, the mail must be sent with the Message-ID
   `<n-{newsletter id}-{tracking token}@your-domain>`. Postmark replaces the Message-ID: there,

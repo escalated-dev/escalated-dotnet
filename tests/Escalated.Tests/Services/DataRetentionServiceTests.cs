@@ -369,4 +369,26 @@ public class DataRetentionServiceTests
             Directory.Delete(root, true);
         }
     }
+
+    [Fact]
+    public async Task ExpiredAttachments_WhosePathsDifferOnlyInCaseAreDifferentFiles()
+    {
+        await using var db = TestHelpers.CreateDb();
+        await new SettingsService(db).SetAsync("retention_attachments", "1_year");
+        db.Attachments.AddRange(new[] { "Report.pdf", "report.pdf" }.Select(path => new Attachment
+        {
+            AttachableType = "ticket",
+            AttachableId = 1,
+            Filename = "f.txt",
+            Path = path,
+            Disk = "local",
+            CreatedAt = Now.AddYears(-2),
+        }));
+        await db.SaveChangesAsync();
+        var storage = new FailingOnce { Fail = false };
+
+        await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
+
+        Assert.Equal(new[] { "Report.pdf", "report.pdf" }, storage.Deleted.Order(StringComparer.Ordinal));
+    }
 }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Escalated.Authorization;
+using Escalated.Data;
 using Escalated.Middleware;
 using Escalated.Enums;
 using Escalated.Models;
@@ -447,5 +448,52 @@ public class RolesPermissionsTests
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, former.StatusCode);
         Assert.True(current.IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task ANewsletterUpdateIsTriedAgainAfterATransientFailure()
+    {
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        await using var host = await EscalatedTestHost.StartAsync(
+            options =>
+            {
+                options.Ui.Enabled = true;
+                options.EnableNewsletters = true;
+            },
+            services =>
+            {
+                var options = services.Last(d => d.ServiceType == typeof(DbContextOptions<EscalatedDbContext>)).ImplementationFactory!;
+                services.AddScoped(sp => new DbContextOptionsBuilder<EscalatedDbContext>((DbContextOptions<EscalatedDbContext>)options(sp))
+                    .UseRetries(failure).Options);
+            });
+        var admin = await StaffAsync(host, "1", admin: true);
+        var (list, id) = (0, 0);
+        await host.SeedAsync(async db =>
+        {
+            var target = new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" };
+            var contact = new Contact { Email = "reader@example.com" };
+            db.AddRange(target, contact);
+            await db.SaveChangesAsync();
+            var newsletter = new Escalated.Models.Newsletter.Newsletter
+            {
+                Subject = "Before",
+                FromEmail = "news@example.com",
+                TargetListId = target.Id,
+                BodyMarkdown = "Hi",
+                Status = "draft",
+            };
+            db.AddRange(newsletter, new Escalated.Models.Newsletter.NewsletterListMember { ListId = target.Id, ContactId = contact.Id });
+            await db.SaveChangesAsync();
+            (list, id) = (target.Id, newsletter.Id);
+        });
+        failure.Armed = true;
+
+        using var response = await admin.PutAsJsonAsync($"/admin/newsletters/{id}",
+            new { subject = "After", from_email = "news@example.com", target_list_id = list, status = "sending" });
+
+        Assert.Equal(2, failure.Commits);
+        var saved = await host.QueryAsync(db => db.Newsletters.SingleAsync());
+        Assert.Equal(("After", "sending", 1), (saved.Subject, saved.Status, saved.SummaryTotal));
+        Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
     }
 }

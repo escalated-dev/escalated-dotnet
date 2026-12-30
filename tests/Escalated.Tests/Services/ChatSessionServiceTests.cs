@@ -1,7 +1,10 @@
+using System.Data.Common;
+using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Events;
 using Escalated.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Moq;
 using Xunit;
 
@@ -162,5 +165,62 @@ public class ChatSessionServiceTests
 
         var row = await db.ChatSessions.AsNoTracking().SingleAsync();
         Assert.Equal(("waiting", null), (row.Status, row.AgentId));
+    }
+
+    [Fact]
+    public async Task AcceptAsync_IsTriedAgainAfterATransientFailure()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var options = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(options);
+        await using var db = new EscalatedDbContext(options.UseRetries(failure).Options);
+        lease.CreateTables(db);
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        failure.Armed = true;
+
+        await service.AcceptAsync(session.Id, agentId: "1");
+
+        Assert.Equal(2, failure.Commits);
+        var row = await db.ChatSessions.AsNoTracking().SingleAsync();
+        Assert.Equal(("active", "1"), (row.Status, row.AgentId));
+        Assert.Equal("1", (await db.Tickets.AsNoTracking().SingleAsync()).AssignedTo);
+        events.Verify(e => e.DispatchAsync(It.IsAny<ChatSessionAcceptedEvent>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private sealed class AfterCommit : DbTransactionInterceptor
+    {
+        public Func<Task>? Then { get; set; }
+
+        public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken ct = default)
+        {
+            if (Then is not null) await Then();
+        }
+    }
+
+    [Fact]
+    public async Task AcceptAsync_AnnouncesWhatWasAccepted_NotWhatHappenedAfterwards()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var plain = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(plain);
+        var afterCommit = new AfterCommit();
+        await using var other = new EscalatedDbContext(plain.Options);
+        lease.CreateTables(other);
+        await using var db = new EscalatedDbContext(new DbContextOptionsBuilder<EscalatedDbContext>(plain.Options).AddInterceptors(afterCommit).Options);
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        afterCommit.Then = () => other.ChatSessions.ExecuteUpdateAsync(s => s
+            .SetProperty(c => c.Status, "ended").SetProperty(c => c.AgentId, "2"));
+
+        var accepted = await service.AcceptAsync(session.Id, agentId: "1");
+
+        Assert.Equal(("active", "1"), (accepted.Status, accepted.AgentId));
+        Assert.Equal("ended", (await other.ChatSessions.AsNoTracking().SingleAsync()).Status);
     }
 }

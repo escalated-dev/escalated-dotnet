@@ -15,8 +15,6 @@ using Microsoft.AspNetCore.Http.Connections.Features;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Xunit;
@@ -444,10 +442,9 @@ public class TwoFactorTests
         await using var host = await StartAsync(on: true);
         var (_, secret, codes) = await PassedAsync(host);
         using var scope = host.Services.CreateScope();
-        var failure = new FailFirstCommit();
+        var failure = new RetryingDatabase.FailFirstCommit();
         var options = new DbContextOptionsBuilder<EscalatedDbContext>(scope.ServiceProvider.GetRequiredService<DbContextOptions<EscalatedDbContext>>())
-            .ReplaceService<IExecutionStrategyFactory, RetryOnceFactory>()
-            .AddInterceptors(failure);
+            .UseRetries(failure);
         await using var db = new EscalatedDbContext(options.Options);
         var service = ActivatorUtilities.CreateInstance<TwoFactorService>(scope.ServiceProvider, db);
         Assert.NotNull(await service.EnrolmentAsync("1")); // tracked, as after the challenge filter
@@ -455,37 +452,6 @@ public class TwoFactorTests
         Assert.True(await service.DisableWithCodeAsync("1", recovery ? null : NextCode(secret), recovery ? codes[0] : null));
         Assert.Equal(2, failure.Commits);
         Assert.False(await EnrolledAsync(host));
-    }
-
-    private sealed class TransientFailure : Exception
-    {
-    }
-
-    private sealed class FailFirstCommit : DbTransactionInterceptor
-    {
-        public int Commits { get; private set; }
-
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction,
-            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default) =>
-            ++Commits == 1 ? throw new TransientFailure() : ValueTask.FromResult(result);
-    }
-
-    private sealed class RetryOnceFactory : IExecutionStrategyFactory
-    {
-        private readonly ExecutionStrategyDependencies _dependencies;
-
-        public RetryOnceFactory(ExecutionStrategyDependencies dependencies) => _dependencies = dependencies;
-
-        public IExecutionStrategy Create() => new RetryOnce(_dependencies);
-    }
-
-    private sealed class RetryOnce : ExecutionStrategy
-    {
-        public RetryOnce(ExecutionStrategyDependencies dependencies) : base(dependencies, 1, TimeSpan.Zero)
-        {
-        }
-
-        protected override bool ShouldRetryOn(Exception exception) => exception is TransientFailure;
     }
 
     [Fact]
