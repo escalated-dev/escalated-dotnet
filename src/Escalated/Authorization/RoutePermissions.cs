@@ -37,6 +37,9 @@ public static partial class RoutePermissions
         ["tags"] = new[] { "ticket.edit" },
         ["department"] = new[] { "ticket.edit" },
         ["delete"] = new[] { "ticket.delete" },
+        ["close"] = new[] { "ticket.edit", "ticket.close" },
+        ["resolve"] = new[] { "ticket.edit", "ticket.close" },
+        ["change_priority"] = new[] { "ticket.edit" },
     };
 
     /// <summary>The template prefixes whose routes are staff routes, and so must be mapped.</summary>
@@ -125,7 +128,14 @@ public static partial class RoutePermissions
     /// resolved/closed/reopened also needs <c>ticket.close</c>; a bulk action needs its own
     /// permission; a reply marked internal needs <c>reply.create_internal</c>.
     /// </summary>
-    public static List<string>? Required(string method, string template, IReadOnlyDictionary<string, string?> input)
+    public static List<string>? Required(string method, string template, IReadOnlyDictionary<string, string?> input) =>
+        Required(method, template, (IEnumerable<KeyValuePair<string, string?>>)input);
+
+    /// <summary>
+    /// As above, for a name sent more than once: every value counts. Names match in any letter case,
+    /// as model binding matches them.
+    /// </summary>
+    internal static List<string>? Required(string method, string template, IEnumerable<KeyValuePair<string, string?>> input)
     {
         var required = Mapped(method, template);
         if (required is null)
@@ -133,27 +143,30 @@ public static partial class RoutePermissions
             return null;
         }
 
+        var values = input.ToLookup(v => v.Key, v => v.Value, StringComparer.OrdinalIgnoreCase);
         if (template.EndsWith("/bulk", StringComparison.Ordinal))
         {
-            var action = input.TryGetValue("action", out var a) ? a ?? string.Empty : string.Empty;
-            if (BulkActions.TryGetValue(action, out var slugs))
+            foreach (var action in values["action"])
             {
-                required.AddRange(slugs);
-            }
-
-            if (action == "status")
-            {
-                required.AddRange(Closing(input.TryGetValue("value", out var v) ? v : null));
+                if (action is not null && BulkActions.TryGetValue(action, out var slugs)) required.AddRange(slugs);
+                if (action == "status") required.AddRange(values["value"].SelectMany(Closing));
             }
         }
-        else if ((template.EndsWith("/replies", StringComparison.Ordinal) || template.EndsWith("/reply", StringComparison.Ordinal))
-                 && (Truthy(input, "is_internal") || Truthy(input, "isInternal") || Truthy(input, "internal")))
+        else if (template.EndsWith("/replies", StringComparison.Ordinal) || template.EndsWith("/reply", StringComparison.Ordinal))
         {
-            required = new List<string> { "reply.create_internal" };
+            if (InternalFlags.Any(name => values[name].Any(v => Truthy(v?.Trim()))))
+            {
+                // Instead of reply.create only where the action is sure to make it a note: the routes by
+                // reference read exactly this name. The others post a public reply whatever the flag.
+                var flags = input.Where(v => v.Key == "is_internal_note").ToList();
+                if (template.Contains("/{reference", StringComparison.Ordinal) && flags.Count > 0 && flags.All(v => Truthy(v.Value)))
+                    required.Clear();
+                required.Add("reply.create_internal");
+            }
         }
         else if (required.Contains("ticket.edit"))
         {
-            required.AddRange(Closing(input.TryGetValue("status", out var s) ? s : null));
+            required.AddRange(values["status"].SelectMany(Closing));
         }
 
         return required.Distinct(StringComparer.Ordinal).ToList();
@@ -172,8 +185,9 @@ public static partial class RoutePermissions
     private static IEnumerable<string> Closing(string? status) =>
         status is not null && ClosingStatuses.Contains(status.Trim().ToLowerInvariant()) ? new[] { "ticket.close" } : Array.Empty<string>();
 
-    private static bool Truthy(IReadOnlyDictionary<string, string?> input, string key) =>
-        input.TryGetValue(key, out var value) && value is not null && value.Trim().ToLowerInvariant() is "true" or "1";
+    private static readonly string[] InternalFlags = { "is_internal_note", "isInternalNote", "is_internal", "isInternal", "internal" };
+
+    private static bool Truthy(string? value) => value?.ToLowerInvariant() is "1" or "true" or "on" or "yes";
 
     internal static Regex Regex(string pattern) => Compiled.GetOrAdd(pattern, Compile);
 

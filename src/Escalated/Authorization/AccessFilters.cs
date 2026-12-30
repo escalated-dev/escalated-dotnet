@@ -1,9 +1,11 @@
+using System.Text;
 using System.Text.Json;
 using Escalated.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Escalated.Authorization;
 
@@ -64,7 +66,8 @@ public sealed class EnsureAccessFeaturesFilter : IAsyncResourceFilter
 /// after the host's authorization middleware has applied the admin and agent policies, so both
 /// must pass. A staff route missing from <see cref="RoutePermissions"/> is refused (fail closed);
 /// lacking a permission answers 403. Status, bulk and reply routes decide part of what they need
-/// from the request body, which is buffered and rewound for the action.
+/// from the request body, which is buffered and rewound for the action; a body that cannot be read is
+/// refused there with 400.
 /// </summary>
 public sealed class EnforceRoutePermissionsFilter : IAsyncResourceFilter
 {
@@ -98,7 +101,14 @@ public sealed class EnforceRoutePermissionsFilter : IAsyncResourceFilter
 
         var input = RoutePermissions.DecidedByBody(template, mapped)
             ? await InputAsync(request)
-            : new Dictionary<string, string?>();
+            : new List<KeyValuePair<string, string?>>();
+        if (input is null)
+        {
+            // What the action would read from it is unknown, so what it needs is too.
+            context.Result = new BadRequestObjectResult(new { message = "The request body could not be read." });
+            return;
+        }
+
         var required = RoutePermissions.Required(request.Method, template, input);
         var userId = EscalatedUser.ResolveId(context.HttpContext.User, _options.Value);
         var granted = await _access.TokenPermissionsAsync(userId, context.HttpContext.RequestAborted);
@@ -116,52 +126,84 @@ public sealed class EnforceRoutePermissionsFilter : IAsyncResourceFilter
         context.Result = new ObjectResult(new { message = "This action is unauthorized." }) { StatusCode = 403 };
     }
 
-    /// <summary>The submitted values (a JSON object or form fields), leaving the body readable for the action.</summary>
-    private static async Task<Dictionary<string, string?>> InputAsync(HttpRequest request)
+    /// <summary>
+    /// Every submitted name and value (a JSON object's, or form fields), leaving the body readable for
+    /// the action: a repeated name comes back each time, an array as its items, and <c>key[]</c> as
+    /// <c>key</c>, as <see cref="Ui.UiInput"/> reads them. Null when there is a body this cannot read.
+    /// </summary>
+    private static async Task<List<KeyValuePair<string, string?>>?> InputAsync(HttpRequest request)
     {
-        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var values = new List<KeyValuePair<string, string?>>();
         if (request.HasFormContentType)
         {
-            var form = await request.ReadFormAsync();
-            foreach (var (key, value) in form)
+            try
             {
-                values[key] = value.ToString();
+                foreach (var (key, items) in await request.ReadFormAsync())
+                {
+                    var bracket = key.IndexOf('[');
+                    var name = bracket > 0 ? key[..bracket] : key;
+                    values.AddRange(items.Select(item => KeyValuePair.Create(name, item)));
+                }
+            }
+            catch (InvalidDataException)
+            {
+                return null;
             }
 
-            return values;
-        }
-
-        if (request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
-        {
             return values;
         }
 
         request.EnableBuffering();
         try
         {
-            using var document = await JsonDocument.ParseAsync(request.Body);
+            if (request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
+            {
+                // Only an empty one is sure to say nothing: the host may have formatters of its own.
+                return await request.Body.ReadAsync(new byte[1]) == 0 ? values : null;
+            }
+
+            using var reader = new StreamReader(request.Body, BodyEncoding(request), detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var text = (await reader.ReadToEndAsync()).TrimStart('\uFEFF');
+            if (text.Length == 0) return values;
+
+            using var document = JsonDocument.Parse(text);
             if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
                 foreach (var property in document.RootElement.EnumerateObject())
                 {
-                    values[property.Name] = property.Value.ValueKind switch
-                    {
-                        JsonValueKind.String => property.Value.GetString(),
-                        JsonValueKind.Null => null,
-                        _ => property.Value.GetRawText(),
-                    };
+                    var items = property.Value.ValueKind == JsonValueKind.Array && property.Value.GetArrayLength() > 0
+                        ? property.Value.EnumerateArray().Select(Scalar)
+                        : new[] { Scalar(property.Value) };
+                    values.AddRange(items.Select(item => KeyValuePair.Create(property.Name, item)));
                 }
             }
+
+            return values;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
-            // The action reports a malformed body; nothing here depends on it.
+            // Not JSON, or in an unknown charset, or with text that is no valid Unicode.
+            return null;
         }
         finally
         {
             request.Body.Position = 0;
         }
-
-        return values;
     }
+
+    /// <summary>The body's charset, UTF-8 when it names none, as MVC's formatters read it.</summary>
+    private static Encoding BodyEncoding(HttpRequest request)
+    {
+        var charset = MediaTypeHeaderValue.TryParse(request.ContentType, out var type) ? type.Charset.Value?.Trim('"') : null;
+        return string.IsNullOrEmpty(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset);
+    }
+
+    private static string? Scalar(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Null => null,
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        _ => value.GetRawText(),
+    };
 }

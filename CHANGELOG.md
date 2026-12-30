@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only what a customer may read. Internal notes, the assignee, staff ids, SLA targets, metadata
   and other people's linked tickets are gone; `activities` and `tags` are now always empty
   lists. The remaining fields keep their names. Filters on staff-only state are ignored there.
+- With roles and permissions on, the permission for a status change, a bulk action or an internal
+  reply is asked for in whatever form the request body has. The bulk actions `close`, `resolve` and
+  `change_priority` now need `ticket.edit`, and the first two also `ticket.close`. On these routes a
+  body that cannot be read is answered with 400.
 - Two-factor also covers plugin endpoints, newsletters and the live hub.
 - A newsletter can be edited only while it is a draft or scheduled, and editing a scheduled one
   needs the `newsletters.send` permission.

@@ -720,4 +720,82 @@ public class RolesPermissionsTests
         Assert.Equal(sentMeanwhile ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(sentMeanwhile ? 1 : 0, await host.QueryAsync(db => db.Newsletters.CountAsync()));
     }
+
+    private const string Json = "application/json";
+    private const string Form = "application/x-www-form-urlencoded";
+
+    /// <summary>{0} is the ticket's id, {1} its reference.</summary>
+    public static TheoryData<string, string, string, string> BodiesInOtherForms => new()
+    {
+        { "/support/agent/tickets/{0}/status", Json, """{"Status":"resolved"}""", "ticket.close" },
+        { "/support/agent/tickets/{0}/status", Json, """{"status":"open","STATUS":"closed"}""", "ticket.close" },
+        { "/support/agent/tickets/{0}/status", "application/json; charset=utf-16", """{"status":"resolved"}""", "ticket.close" },
+        { "/support/agent/tickets/{0}/status", "application/vnd.host+json", """{"status":"resolved"}""", "ticket.close" },
+        { "/support/agent/tickets/{1}/status", Json, """{"status":["resolved"]}""", "ticket.close" },
+        { "/support/agent/tickets/{1}/status", Form, "status=resolved&status=open", "ticket.close" },
+        { "/support/agent/tickets/{1}/status", Form, "status[]=resolved", "ticket.close" },
+        { "/support/agent/tickets/bulk", Json, """{"TicketIds":[{0}],"Action":"assign","Value":"1"}""", "ticket.assign" },
+        { "/support/agent/tickets/bulk", Json, """{"TicketIds":[{0}],"Action":"close"}""", "ticket.close" },
+        { "/support/admin/tickets/bulk", Json, """{"ticket_ids":[{0}],"Action":"status","Value":"closed"}""", "ticket.close" },
+        { "/support/admin/tickets/bulk", Json, """{"ticket_ids":[{0}],"action":"resolve"}""", "ticket.close" },
+        { "/support/admin/tickets/bulk", Form, "ticket_ids[]={0}&action=status&action=priority&value=closed&value=low", "ticket.close" },
+        { "/support/agent/tickets/{1}/reply", Json, """{"body":"x","is_internal_note":true}""", "reply.create_internal" },
+        { "/support/agent/tickets/{1}/reply", Json, """{"body":"x","IsInternal":true}""", "reply.create_internal" },
+        { "/support/agent/tickets/{1}/reply", Form, "body=x&is_internal_note=on&is_internal_note=0", "reply.create_internal" },
+    };
+
+    [Theory]
+    [MemberData(nameof(BodiesInOtherForms))]
+    public async Task ThePermissionIsAskedForWhateverFormTheBodyHas(string url, string type, string body, string permission)
+    {
+        await using var host = await StartAsync(on: true);
+        var id = await TicketAsync(host);
+        var reference = await host.QueryAsync(db => db.Tickets.Where(t => t.Id == id).Select(t => t.Reference).SingleAsync());
+        string Fill(string text) => text.Replace("{0}", id.ToString()).Replace("{1}", reference);
+        async Task<HttpStatusCode> SendAsync(HttpClient client)
+        {
+            var content = new ByteArrayContent((type.Contains("utf-16") ? System.Text.Encoding.Unicode : System.Text.Encoding.UTF8).GetBytes(Fill(body)));
+            content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(type);
+            using var response = await client.PostAsync(Fill(url), content);
+            return response.StatusCode;
+        }
+
+        var without = await StaffAsync(host, "1", admin: true, await RoleAsync(host, "ticket.view", "ticket.edit", "reply.create"));
+        var with = await StaffAsync(host, "2", admin: true, await RoleAsync(host, "ticket.view", "ticket.edit", "reply.create", permission));
+
+        Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(without));
+        Assert.True((int)await SendAsync(with) < 400);
+    }
+
+    [Theory]
+    [InlineData(Json, "{\"status\":")]
+    [InlineData("application/json; charset=unknown", "{\"status\":\"open\"}")]
+    [InlineData("application/xml", "<StatusRequest><Status>closed</Status></StatusRequest>")]
+    public async Task ABodyThatCannotBeReadIsRefusedWhereItDecides(string type, string body)
+    {
+        await using var host = await StartAsync(on: true);
+        var ticket = await TicketAsync(host);
+        var editor = await StaffAsync(host, "1", admin: true, await RoleAsync(host, "ticket.view", "ticket.edit"));
+        var content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body));
+        content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(type);
+
+        using var response = await editor.PostAsync($"/support/agent/tickets/{ticket}/status", content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("could not be read", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ANoteFlagThatTheRouteDoesNotReadStillNeedsReplyCreate()
+    {
+        await using var host = await StartAsync(on: true);
+        var ticket = await TicketAsync(host);
+        var reference = await host.QueryAsync(db => db.Tickets.Where(t => t.Id == ticket).Select(t => t.Reference).SingleAsync());
+        var light = await StaffAsync(host, "1", admin: true, await RoleAsync(host, "ticket.view", "reply.create_internal"));
+
+        Assert.NotEqual(HttpStatusCode.Forbidden, await PostAsync(light, $"/support/agent/tickets/{reference}/reply", new { body = "x", is_internal_note = true }));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(light, $"/support/agent/tickets/{reference}/reply", new { body = "x", is_internal = true }));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(light, $"/support/agent/tickets/{ticket}/reply", new { body = "x", is_internal_note = true }));
+        Assert.True((await host.QueryAsync(db => db.Replies.SingleAsync())).IsInternalNote);
+    }
 }
