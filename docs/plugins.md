@@ -81,9 +81,7 @@ Two plugins with one slug fail the host at startup, naming both.
 }
 ```
 
-Install the runtime and the plugins with npm in the working directory (the
-host's content root by default): `npm install @escalated-dev/plugin-runtime
-@escalated-dev/plugin-slack`. The runtime loads `node_modules/@escalated-dev/plugin-*`
+The runtime and the plugins are not on npm yet. Build them from their GitHub releases and install the packages in the working directory (the host's content root by default), as the [runtime installation guide](https://github.com/escalated-dev/escalated-plugin-runtime/blob/master/docs/installation.md) shows. The runtime loads `node_modules/@escalated-dev/plugin-*`
 and `plugins/*`.
 
 The bridge follows the contract's "SDK bridge":
