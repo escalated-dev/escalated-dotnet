@@ -232,31 +232,33 @@ public class NewsletterDispatcherTests
         Assert.Equal(2, await db.NewsletterDeliveries.CountAsync(d => d.Status == "pending"));
     }
 
-    [Fact]
-    public async Task DispatchBatchAsync_AMailThatIsOutIsNotSentAgainWhenSavingFails()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchBatchAsync_AMailThatIsOutIsNotSentAgainAndCountedOnceWhenSavingFails(bool answerLost)
     {
-        var db = TestHelpers.CreateInMemoryDb();
+        using var lease = TestDatabase.LeaseDatabase();
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false, AnswerLost = answerLost };
+        var options = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(options);
+        await using var db = new EscalatedDbContext(options.AddInterceptors(failure).Options);
+        lease.CreateTables(db);
         await SeedPendingDeliveriesAsync(db, count: 1);
-        var fail = false;
-        db.SavingChanges += (_, _) =>
-        {
-            if (!fail) return;
-            fail = false;
-            throw new IOException("connection lost");
-        };
         var sender = new CallbackSender
         {
             Then = () =>
             {
-                fail = true;
+                failure.Armed = true;
                 return Task.CompletedTask;
             },
         };
 
         await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), sender).DispatchBatchAsync();
 
+        Assert.True(failure.Commits > 1);
         Assert.Equal(1, sender.Sent);
         Assert.Equal("sent", (await db.NewsletterDeliveries.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(1, (await db.Newsletters.AsNoTracking().SingleAsync()).SummarySent);
     }
 
     private static async Task SeedPendingDeliveriesAsync(EscalatedDbContext db, int count)

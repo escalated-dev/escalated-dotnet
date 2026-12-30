@@ -117,26 +117,38 @@ public class NewsletterDispatcher
 
         // The mail is out. Whatever happens now, also a shutdown, it is not to be sent again.
         var sentAt = _clock.UtcNow;
+        var newsletterId = delivery.NewsletterId;
         try
         {
-            delivery.Status = "sent";
-            delivery.SentAt = sentAt;
-            delivery.ClaimedAt = null;
-            delivery.NextAttemptAt = null;
-            delivery.Newsletter.SummarySent++;
-            delivery.Newsletter.UpdatedAt = sentAt;
-            await _db.SaveChangesAsync(CancellationToken.None);
+            await MarkSentAsync(deliveryId, newsletterId, sentAt);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Newsletter delivery {DeliveryId} was sent, but saving that failed. Trying once more.", deliveryId);
-            _db.ChangeTracker.Clear();
-            await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId).ExecuteUpdateAsync(set => set
-                .SetProperty(d => d.Status, "sent")
-                .SetProperty(d => d.SentAt, sentAt)
-                .SetProperty(d => d.ClaimedAt, (DateTime?)null)
-                .SetProperty(d => d.NextAttemptAt, (DateTime?)null), CancellationToken.None);
+            await MarkSentAsync(deliveryId, newsletterId, sentAt);
         }
+    }
+
+    /// <summary>Marks a delivery sent and counts it, together and only once however often this runs.</summary>
+    private Task MarkSentAsync(long deliveryId, int newsletterId, DateTime sentAt)
+    {
+        _db.ChangeTracker.Clear();
+        return _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+            async token =>
+            {
+                if (await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId && d.SentAt == null).ExecuteUpdateAsync(set => set
+                        .SetProperty(d => d.Status, "sent")
+                        .SetProperty(d => d.SentAt, sentAt)
+                        .SetProperty(d => d.ClaimedAt, (DateTime?)null)
+                        .SetProperty(d => d.NextAttemptAt, (DateTime?)null), token) == 0)
+                    return;
+
+                await _db.Newsletters.Where(n => n.Id == newsletterId).ExecuteUpdateAsync(set => set
+                    .SetProperty(n => n.SummarySent, n => n.SummarySent + 1)
+                    .SetProperty(n => n.UpdatedAt, sentAt), token);
+            },
+            token => _db.NewsletterDeliveries.AnyAsync(d => d.Id == deliveryId && d.SentAt != null, token),
+            CancellationToken.None);
     }
 
     private async Task ReclaimStuckRowsAsync(CancellationToken ct)

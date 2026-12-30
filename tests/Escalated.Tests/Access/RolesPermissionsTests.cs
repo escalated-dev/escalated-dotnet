@@ -756,7 +756,10 @@ public class RolesPermissionsTests
         {
             var content = new ByteArrayContent((type.Contains("utf-16") ? System.Text.Encoding.Unicode : System.Text.Encoding.UTF8).GetBytes(Fill(body)));
             content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(type);
-            using var response = await client.PostAsync(Fill(url), content);
+            // The admin's bulk route is a page action: it answers page visits only.
+            using var request = url.Contains("/admin/") ? Visit(HttpMethod.Post, Fill(url)) : new HttpRequestMessage(HttpMethod.Post, Fill(url));
+            request.Content = content;
+            using var response = await client.SendAsync(request);
             return response.StatusCode;
         }
 

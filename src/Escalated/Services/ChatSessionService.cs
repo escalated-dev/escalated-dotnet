@@ -198,7 +198,9 @@ public class ChatSessionService
         {
             ticket.AssignedTo = agentId;
             ticket.UpdatedAt = now;
-            _db.Tickets.Update(ticket);
+            // Only these two: on a second attempt the rest of this copy may be out of date.
+            _db.Entry(ticket).Property(t => t.AssignedTo).IsModified = true;
+            _db.Entry(ticket).Property(t => t.UpdatedAt).IsModified = true;
         }
 
         // The changes stay pending until the commit, so a second attempt saves them again. The session

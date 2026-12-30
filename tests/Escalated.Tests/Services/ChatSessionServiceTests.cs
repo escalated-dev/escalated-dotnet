@@ -315,4 +315,30 @@ public class ChatSessionServiceTests
         var ticket = await other.Tickets.AsNoTracking().SingleAsync();
         Assert.Equal(("Newer", "1"), (ticket.Subject, ticket.AssignedTo));
     }
+
+    [Fact]
+    public async Task AcceptAsync_ASecondAttemptKeepsATicketEditMadeInBetween()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var plain = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(plain);
+        await using var other = new EscalatedDbContext(plain.Options);
+        lease.CreateTables(other);
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var rolledBack = new AfterRollback();
+        await using var db = new EscalatedDbContext(new DbContextOptionsBuilder<EscalatedDbContext>(plain.Options)
+            .UseRetries(failure).AddInterceptors(rolledBack).Options);
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        failure.Armed = true;
+        rolledBack.Then = () => other.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.Subject, "Newer"));
+
+        await service.AcceptAsync(session.Id, agentId: "1");
+
+        Assert.Equal(2, failure.Commits);
+        var ticket = await other.Tickets.AsNoTracking().SingleAsync();
+        Assert.Equal(("Newer", "1"), (ticket.Subject, ticket.AssignedTo));
+    }
 }
