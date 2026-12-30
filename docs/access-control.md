@@ -103,7 +103,9 @@ agent page.
   (`Admin/Settings/TwoFactor`), open to every staff user (the agent policy),
   not only admins, and needing no permission. `setup` flashes
   `two_factor_setup` (`qr_uri`, `recovery_codes`), `confirm` takes a 6-digit
-  `code` and flashes `two_factor_confirmed`, `disable` removes the enrolment.
+  `code` and flashes `two_factor_confirmed`, `disable` takes a `code` or
+  `recovery_code` and removes the enrolment. An unfinished setup is removed
+  without one.
   Enrolments live in `escalated_two_factors` (migration `TwoFactor`, all three
   providers). The secret and recovery codes are encrypted with ASP.NET Core
   Data Protection and never sent in props; keep the host's key ring stable
@@ -118,8 +120,8 @@ agent page.
   `code` or `recovery_code` back to the same path. Success marks the browser
   session (a data-protected, HTTP-only `escalated_two_factor` cookie holding
   the user id, so no session middleware is needed) and returns to the page
-  asked for. Failures are errors on the field sent; 5 attempts per user per
-  minute, then 429. JSON clients get `403 {"two_factor_required": true}`. API
+  asked for. Failures are errors on the field sent. The challenge and `disable`
+  share a limit of 5 attempts per user per minute, then 429. JSON clients get `403 {"two_factor_required": true}`. API
   token requests are not challenged.
 - **Every new login is challenged.** A cookie-authentication sign-in or
   sign-out on any scheme clears the mark (Escalated hooks
@@ -132,7 +134,8 @@ agent page.
   two-factor page posts only that key to Admin > Settings; the setting wins
   when present). Staff without an enrolment are then sent to enrol and reach
   nothing else. Shared as `escalated.two_factor_required`.
-- **Lost device.** `TwoFactorService.ResetAsync(userId)` removes an enrolment.
+- **Lost device.** `TwoFactorService.ResetAsync(userId)` removes an enrolment
+  without a code.
 
 With the switch off nobody is challenged, the enrolment and challenge routes
 answer 404, and stored enrolments are kept.

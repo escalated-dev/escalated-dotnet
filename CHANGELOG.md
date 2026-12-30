@@ -11,9 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Dependencies:** MailKit 5.2.1 and Microsoft.IdentityModel.JsonWebTokens 8.26.0.
 
+## [0.2.19] - 2026-12-29
+
 ### Security
 
 - The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
+- Turning two-factor off needs an authenticator or recovery code. It shares the
+  challenge's limit of 5 attempts a minute. An unfinished setup is still removed without
+  a code, and `TwoFactorService.ResetAsync` still resets an enrolment after a lost device.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
 
 ### Fixed
 
@@ -47,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made `dotnet ef` ignore the host's database (see the fix above). Code that called it should
   resolve `EscalatedDbContext` from the host's services, or add its own
   `IDesignTimeDbContextFactory<EscalatedDbContext>`.
+
+### Upgrading
+
+- Update the published UI assets together with this version. Older ones do not ask for the
+  code that turning two-factor off now needs.
 
 ## [0.2.18] - 2026-12-19
 

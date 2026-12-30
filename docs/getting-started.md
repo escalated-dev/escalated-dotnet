@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- `@escalated-dev/escalated` 0.12.14 or later for the shared agent and admin pages
+- `@escalated-dev/escalated` 0.12.16 or later for the shared agent and admin pages
 - .NET 8.0+
 - Entity Framework Core 9.0.x (9.0.21+)
 - SQL Server, SQLite, or PostgreSQL
@@ -15,7 +15,7 @@
 The package is not on NuGet yet. Build it from the release tag into a local folder:
 
 ```bash
-git clone --branch v0.2.18 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
+git clone --branch v0.2.19 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
 dotnet pack escalated-dotnet/src/Escalated -c Release -o ./packages
 ```
 
@@ -41,7 +41,7 @@ never used in its place:
 ```
 
 ```bash
-dotnet add package Escalated --version 0.2.18
+dotnet add package Escalated --version 0.2.19
 ```
 
 Once the package is published on NuGet, `dotnet add package Escalated` is all you need

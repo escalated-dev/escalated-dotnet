@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -109,9 +110,84 @@ public class TwoFactorService
         return RecoveryCodesOf(enrolment);
     }
 
+    /// <summary>
+    /// How users turn two-factor off themselves. A confirmed enrolment needs a valid code or
+    /// recovery code: false, with nothing removed, without one. A pending enrolment is removed
+    /// without a code.
+    /// </summary>
+    public async Task<bool> DisableWithCodeAsync(string userId, string? code, string? recoveryCode, CancellationToken ct = default)
+    {
+        // Through the execution strategy, so hosts that retry transient failures can use it. A
+        // retry starts from the database again: nothing below changes a tracked entity.
+        var disabled = await _db.Database.CreateExecutionStrategy()
+            .ExecuteAsync(token => TryDisableAsync(userId, code, recoveryCode, token), ct);
+        if (disabled)
+        {
+            Forget(userId);
+        }
+
+        return disabled;
+    }
+
+    private async Task<bool> TryDisableAsync(string userId, string? code, string? recoveryCode, CancellationToken ct)
+    {
+        // One transaction, so a code is not used up when the removal fails.
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+        // This update changes nothing. It locks the row on every provider: a pending setup may be
+        // confirmed at this moment.
+        await _db.TwoFactors.Where(t => t.UserId == userId)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.UpdatedAt, t => t.UpdatedAt), ct);
+
+        // Not tracked: the context may already track the row as it was before the lock.
+        var enrolment = await _db.TwoFactors.AsNoTracking().FirstOrDefaultAsync(t => t.UserId == userId, ct);
+        if (enrolment?.IsConfirmed == true)
+        {
+            var passed = string.IsNullOrWhiteSpace(recoveryCode)
+                ? await VerifyAndConsumeAsync(enrolment, code, ct)
+                : await UseRecoveryCodeAsync(enrolment, recoveryCode, ct);
+            if (!passed)
+            {
+                return false;
+            }
+        }
+
+        var confirmed = enrolment?.IsConfirmed == true;
+        await _db.TwoFactors.Where(t => t.UserId == userId && (confirmed || t.ConfirmedAt == null)).ExecuteDeleteAsync(ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Removes an enrolment without asking for a code; users go through <see cref="DisableWithCodeAsync"/>.
+    /// </summary>
     public async Task DisableAsync(string userId, CancellationToken ct = default)
     {
         await _db.TwoFactors.Where(t => t.UserId == userId).ExecuteDeleteAsync(ct);
+        Forget(userId);
+    }
+
+    /// <summary>Stops tracking a deleted enrolment, so a later save does not try to update it.</summary>
+    private void Forget(string userId)
+    {
+        foreach (var entry in _db.ChangeTracker.Entries<TwoFactor>().Where(e => e.Entity.UserId == userId).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
+    /// <summary>
+    /// Sets a value the database already holds, so a tracked enrolment has no change left to save.
+    /// </summary>
+    private void SetStored<T>(TwoFactor enrolment, Expression<Func<TwoFactor, T>> property, T value)
+    {
+        var entry = _db.Entry(enrolment).Property(property);
+        entry.CurrentValue = value;
+        if (entry.EntityEntry.State != EntityState.Detached)
+        {
+            entry.OriginalValue = value;
+            entry.IsModified = false;
+        }
     }
 
     /// <summary>Clears a user's enrolment (a lost device), as Laravel's <c>escalated:two-factor:reset</c>.</summary>
@@ -159,11 +235,15 @@ public class TwoFactorService
             return false;
         }
 
-        enrolment.LastUsedStep = step;
+        SetStored(enrolment, t => t.LastUsedStep, step);
         return true;
     }
 
-    /// <summary>Uses a recovery code: true, and the code is gone, when it matches one.</summary>
+    /// <summary>
+    /// Uses a recovery code: true, and the code is gone, when it matches one. The update applies
+    /// only while the stored codes are the ones <paramref name="enrolment"/> was read with, so a
+    /// code works once, also for two requests at the same moment.
+    /// </summary>
     public async Task<bool> UseRecoveryCodeAsync(TwoFactor enrolment, string? code, CancellationToken ct = default)
     {
         var wanted = (code ?? string.Empty).Trim().ToUpperInvariant();
@@ -190,9 +270,21 @@ public class TwoFactorService
         }
 
         codes.Remove(match);
-        enrolment.RecoveryCodes = _protector.Protect(JsonSerializer.Serialize(codes));
-        enrolment.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        // Protecting never gives the same value twice, so databases that count changed rows and
+        // those that count matched rows agree.
+        var stored = enrolment.RecoveryCodes;
+        var left = _protector.Protect(JsonSerializer.Serialize(codes));
+        var now = DateTime.UtcNow;
+        var updated = await _db.TwoFactors
+            .Where(t => t.Id == enrolment.Id && t.RecoveryCodes == stored)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.RecoveryCodes, left).SetProperty(t => t.UpdatedAt, now), ct);
+        if (updated != 1)
+        {
+            return false;
+        }
+
+        SetStored(enrolment, t => t.RecoveryCodes, left);
+        SetStored(enrolment, t => t.UpdatedAt, now);
         return true;
     }
 

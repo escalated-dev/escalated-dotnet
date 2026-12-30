@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Escalated.Authorization;
 using Escalated.Configuration;
 using Escalated.Services;
@@ -15,11 +16,12 @@ namespace Escalated.Controllers.Ui;
 /// escalated-laravel's <c>Admin\TwoFactorController</c> and <c>TwoFactorChallengeController</c>.
 /// <list type="bullet">
 /// <item><c>GET {prefix}/admin/settings/two-factor</c> renders <c>Admin/Settings/TwoFactor</c>
-/// (<c>enabled</c>, <c>pending</c>, <c>required</c>) for every staff user, not only admins; the
-/// <c>setup</c>, <c>confirm</c> and <c>disable</c> posts manage the user's own enrolment.</item>
+/// (<c>enabled</c>, <c>pending</c>, <c>required</c>, <c>disable_requires_code</c>) for every staff
+/// user, not only admins; the <c>setup</c>, <c>confirm</c> and <c>disable</c> posts manage the
+/// user's own enrolment.</item>
 /// <item><c>GET {prefix}/two-factor/challenge</c> renders <c>Auth/TwoFactorChallenge</c>
 /// (<c>action</c>, <c>error</c>); posting <c>code</c> or <c>recovery_code</c> to the same path
-/// passes it, 5 attempts per user per minute.</item>
+/// passes it, 5 attempts per user per minute, shared with <c>disable</c>.</item>
 /// </list>
 /// Every route answers 404 while two-factor is off (<see cref="EnsureAccessFeaturesFilter"/>).
 /// </summary>
@@ -57,6 +59,7 @@ public class TwoFactorPageController : ControllerBase
             enabled = enrolment?.IsConfirmed ?? false,
             pending = enrolment is not null && !enrolment.IsConfirmed,
             required = await _twoFactor.RequiredAsync(ct),
+            disable_requires_code = true,
         });
     }
 
@@ -105,10 +108,49 @@ public class TwoFactorPageController : ControllerBase
         return UiResults.Back(HttpContext, EnrolmentPage, success: "Two-factor authentication enabled.");
     }
 
+    /// <summary>
+    /// Turns two-factor off. A confirmed enrolment needs a <c>code</c> or <c>recovery_code</c>; a
+    /// pending one is removed without.
+    /// </summary>
     [HttpPost("support/admin/settings/two-factor/disable")]
     public async Task<IActionResult> Disable(CancellationToken ct)
     {
-        await _twoFactor.DisableAsync(this.CurrentUserId()!, ct);
+        var userId = this.CurrentUserId()!;
+        if (!_throttle.Allow(userId))
+        {
+            return TooManyAttempts();
+        }
+
+        var input = await UiInput.ReadAsync(Request, ct);
+        var notString = new[] { "code", "recovery_code" }.FirstOrDefault(field =>
+            input.Json(field) is { ValueKind: not (JsonValueKind.String or JsonValueKind.Null) });
+        var code = notString is null ? input.String("code") : null;
+        var recovery = notString is null ? input.String("recovery_code") : null;
+        var tooLong = TooLong(code, recovery);
+        if (tooLong is not null)
+        {
+            // Not checked, but a pending setup is still removed.
+            code = recovery = null;
+        }
+
+        if (!await _twoFactor.DisableWithCodeAsync(userId, code, recovery, ct))
+        {
+            var (field, message) = (notString, code, recovery) switch
+            {
+                _ when tooLong is not null => (tooLong, "The value is too long."),
+                ({ } name, _, _) => (name, $"The {name.Replace('_', ' ')} field must be a string."),
+                (_, null, null) => ("code", "The code field is required when recovery code is not present."),
+                (_, _, null) => ("code", "That code is not valid. If you have just used it, wait for the next one."),
+                _ => ("recovery_code", "That recovery code is not valid."),
+            };
+            if (code is not null || recovery is not null)
+            {
+                _logger.LogInformation("Escalated: two-factor code to disable refused for {UserId} from {Ip}", userId, HttpContext.Connection.RemoteIpAddress);
+            }
+
+            return UiResults.Back(HttpContext, EnrolmentPage, errors: new Dictionary<string, string> { [field] = message });
+        }
+
         return UiResults.Back(HttpContext, EnrolmentPage, success: "Two-factor authentication disabled.");
     }
 
@@ -136,8 +178,7 @@ public class TwoFactorPageController : ControllerBase
         var userId = this.CurrentUserId()!;
         if (!_throttle.Allow(userId))
         {
-            Response.Headers.RetryAfter = "60";
-            return StatusCode(StatusCodes429);
+            return TooManyAttempts();
         }
 
         var enrolment = await _twoFactor.ConfirmedForAsync(userId, ct);
@@ -155,9 +196,9 @@ public class TwoFactorPageController : ControllerBase
         }
 
         var usingRecovery = !string.IsNullOrWhiteSpace(recovery);
-        if (usingRecovery ? recovery!.Length > 64 : code!.Length > 16)
+        if (TooLong(code, recovery) is { } tooLong)
         {
-            return Invalid(usingRecovery ? "recovery_code" : "code", "The value is too long.");
+            return Invalid(tooLong, "The value is too long.");
         }
 
         var passed = usingRecovery
@@ -177,6 +218,18 @@ public class TwoFactorPageController : ControllerBase
 
     private const int StatusCodes429 = 429;
 
+    /// <summary>The field that would be checked, when its value is longer than any code; else null.</summary>
+    private static string? TooLong(string? code, string? recovery) =>
+        string.IsNullOrWhiteSpace(recovery)
+            ? code?.Length > 16 ? "code" : null
+            : recovery.Length > 64 ? "recovery_code" : null;
+
+    private StatusCodeResult TooManyAttempts()
+    {
+        Response.Headers.RetryAfter = "60";
+        return StatusCode(StatusCodes429);
+    }
+
     private async Task<string> IntendedAsync()
     {
         var intended = TwoFactorSession.TakeIntended(HttpContext);
@@ -194,7 +247,7 @@ public class TwoFactorPageController : ControllerBase
         UiResults.Back(HttpContext, Prefix + "/two-factor/challenge", errors: new Dictionary<string, string> { [field] = message });
 }
 
-/// <summary>The challenge's verify throttle: 5 attempts per user per minute.</summary>
+/// <summary>The throttle the challenge and disable share: 5 attempts per user per minute.</summary>
 public sealed class TwoFactorThrottle
 {
     public const int AttemptsPerMinute = 5;
