@@ -30,22 +30,24 @@ public class NewsletterEspWebhookController : ControllerBase
         "BlockedRecipient",
     };
 
+    /// <summary>The Postmark metadata field that carries <c>n-{newsletter}-{token}</c>.</summary>
+    private const string MetadataKey = "escalated_message_id";
+
     private readonly NewsletterTracker _tracker;
-    private readonly EscalatedDbContext _db;
 
     public NewsletterEspWebhookController(NewsletterTracker tracker, EscalatedDbContext db)
     {
         _tracker = tracker;
-        _db = db;
     }
 
     [HttpPost("postmark")]
     public async Task<IActionResult> Postmark([FromBody] JsonElement body, CancellationToken ct)
     {
-        var token = await ResolveTokenAsync(
-            TokenFromMessageId(GetString(body, "MessageID") ?? string.Empty),
-            GetString(body, "Email"),
-            ct);
+        // MessageID is Postmark's own id; ours comes back in the metadata the mail was sent with.
+        var token = FirstToken(
+            body.TryGetProperty("Metadata", out var metadata) && metadata.ValueKind == JsonValueKind.Object ? GetString(metadata, MetadataKey) : null,
+            HeaderValue(body, "Headers"),
+            GetString(body, "MessageID"));
 
         switch (GetString(body, "RecordType"))
         {
@@ -84,11 +86,7 @@ public class NewsletterEspWebhookController : ControllerBase
             messageId = messageIdEl.GetString() ?? string.Empty;
         }
 
-        var recipient = string.Empty;
-        if (eventData.TryGetProperty("recipient", out var recipientEl))
-            recipient = recipientEl.GetString() ?? string.Empty;
-
-        var token = await ResolveTokenAsync(TokenFromMessageId(messageId), recipient, ct);
+        var token = TokenFromMessageId(messageId);
 
         switch (GetString(eventData, "event"))
         {
@@ -132,22 +130,15 @@ public class NewsletterEspWebhookController : ControllerBase
             message = body;
         }
 
-        var messageId = string.Empty;
-        var recipient = string.Empty;
-        if (message.TryGetProperty("mail", out var mail))
+        // mail.messageId is SES's own id; the Message-ID the mail was sent with is among its headers.
+        var token = string.Empty;
+        if (message.TryGetProperty("mail", out var mail) && mail.ValueKind == JsonValueKind.Object)
         {
-            if (mail.TryGetProperty("messageId", out var messageIdEl))
-                messageId = messageIdEl.GetString() ?? string.Empty;
-
-            if (mail.TryGetProperty("destination", out var destinations) &&
-                destinations.ValueKind == JsonValueKind.Array &&
-                destinations.GetArrayLength() > 0)
-            {
-                recipient = destinations[0].GetString() ?? string.Empty;
-            }
+            token = FirstToken(
+                mail.TryGetProperty("commonHeaders", out var common) && common.ValueKind == JsonValueKind.Object ? GetString(common, "messageId") : null,
+                HeaderValue(mail, "headers"),
+                GetString(mail, "messageId"));
         }
-
-        var token = await ResolveTokenAsync(TokenFromMessageId(messageId), recipient, ct);
 
         var eventType = GetString(message, "eventType") ?? GetString(message, "notificationType");
         switch (eventType)
@@ -193,8 +184,7 @@ public class NewsletterEspWebhookController : ControllerBase
         foreach (var evt in body.EnumerateArray())
         {
             var messageId = GetString(evt, "smtp-id") ?? GetString(evt, "sg_message_id") ?? string.Empty;
-            var recipient = GetString(evt, "email") ?? string.Empty;
-            var token = await ResolveTokenAsync(TokenFromMessageId(messageId), recipient, ct);
+            var token = TokenFromMessageId(messageId);
 
             switch (GetString(evt, "event"))
             {
@@ -219,26 +209,11 @@ public class NewsletterEspWebhookController : ControllerBase
         return Ok(new { ok = true });
     }
 
-    private async Task<string> ResolveTokenAsync(string token, string? recipientEmail, CancellationToken ct)
-    {
-        if (!string.IsNullOrWhiteSpace(token))
-            return token;
-
-        if (string.IsNullOrWhiteSpace(recipientEmail))
-            return string.Empty;
-
-        // TODO: Outbound sender does not yet tag all ESP payloads with X-Escalated tracking metadata;
-        // fall back to the recipient's most recent delivery when Message-ID parsing fails.
-        var normalized = Contact.NormalizeEmail(recipientEmail);
-        var delivery = await _db.NewsletterDeliveries
-            .Where(d => d.EmailAtSend == normalized)
-            .OrderByDescending(d => d.Id)
-            .Select(d => d.TrackingToken)
-            .FirstOrDefaultAsync(ct);
-
-        return delivery ?? string.Empty;
-    }
-
+    /// <summary>
+    /// The delivery an event is about, from the Message-ID the newsletter was sent with
+    /// (<c>n-{newsletter}-{token}@...</c>). Never from the recipient's address: anyone can post
+    /// here, and an address is no proof of having sent the mail.
+    /// </summary>
     private static string TokenFromMessageId(string messageId)
     {
         var match = MessageIdTokenRegex.Match(messageId);
@@ -249,6 +224,19 @@ public class NewsletterEspWebhookController : ControllerBase
         var localMatch = LocalMessageIdTokenRegex.Match(local);
         return localMatch.Success ? localMatch.Groups[1].Value : string.Empty;
     }
+
+    private static string FirstToken(params string?[] messageIds) =>
+        messageIds.Select(id => TokenFromMessageId(id ?? string.Empty)).FirstOrDefault(token => token.Length > 0) ?? string.Empty;
+
+    /// <summary>The Message-ID in a provider's <c>[{name, value}]</c> list of the mail's headers.</summary>
+    private static string? HeaderValue(JsonElement parent, string property) =>
+        parent.TryGetProperty(property, out var headers) && headers.ValueKind == JsonValueKind.Array
+            ? headers.EnumerateArray()
+                .Where(h => h.ValueKind == JsonValueKind.Object
+                    && string.Equals(GetString(h, "name") ?? GetString(h, "Name"), "Message-ID", StringComparison.OrdinalIgnoreCase))
+                .Select(h => GetString(h, "value") ?? GetString(h, "Value"))
+                .FirstOrDefault()
+            : null;
 
     private static string? GetString(JsonElement element, string propertyName) =>
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String

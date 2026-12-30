@@ -140,6 +140,34 @@ public class InboundEmailControllerTests
     }
 
     [Fact]
+    public async Task Inbound_RedeliveryAfterThePurgeStoresNoText()
+    {
+        var (controller, db) = CreateController();
+        async Task DeliverAsync()
+        {
+            db.ChangeTracker.Clear();
+            controller.ControllerContext.HttpContext = new DefaultHttpContext();
+            SetSecret(controller, Secret);
+            SetBody(controller, """
+                { "From": "alice@example.com", "FromName": "Alice", "To": "support@example.com", "Subject": "Private",
+                  "TextBody": "Private text.", "MessageID": "<purged-1@example.com>" }
+                """);
+            Assert.IsType<AcceptedResult>(await controller.Inbound("postmark", CancellationToken.None));
+        }
+
+        await DeliverAsync();
+        await db.Tickets.ExecuteUpdateAsync(set => set.SetProperty(t => t.DeletedAt, DateTime.UtcNow.AddDays(-31)));
+        await new DataRetentionService(db, new SettingsService(db)).PurgeExpiredAsync();
+        await DeliverAsync();
+
+        Assert.Equal(0, await db.Tickets.IgnoreQueryFilters().CountAsync());
+        var rows = await db.InboundEmails.AsNoTracking().ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal((string.Empty, null, null, null, null, null),
+            (row.FromEmail, row.FromName, row.ToEmail, row.Subject, row.BodyText, row.BodyHtml)));
+    }
+
+    [Fact]
     public async Task Inbound_RetryUsesPersistedReplyAndKeepsNewSendersIndependent()
     {
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");

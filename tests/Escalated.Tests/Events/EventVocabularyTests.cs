@@ -6,7 +6,6 @@ using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using ParameterlessRegistration = Escalated.Extensions.ServiceCollectionExtensions;
@@ -33,15 +32,17 @@ public class EventVocabularyTests
         var services = new ServiceCollection();
         services.AddLogging();
 
-        var name = Guid.NewGuid().ToString();
-        services.AddDbContext<EscalatedDbContext>(o => o
-            .UseInMemoryDatabase(name)
-            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)));
+        // A real database: accepting a chat updates it conditionally, which the in-memory provider cannot do.
+        services.AddSingleton(_ => TestDatabase.LeaseDatabase());
+        services.AddDbContext<EscalatedDbContext>((sp, o) => sp.GetRequiredService<TestDatabase.Lease>().Configure(o));
 
         ParameterlessRegistration.AddEscalated(services);
         services.AddHttpClient("EscalatedWebhook").ConfigurePrimaryHttpMessageHandler(() => new RecordingHandler());
 
-        return services.BuildServiceProvider();
+        var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        provider.GetRequiredService<TestDatabase.Lease>().CreateTables(scope.ServiceProvider.GetRequiredService<EscalatedDbContext>());
+        return provider;
     }
 
     private static async Task SeedWebhookAsync(IServiceProvider sp, string events)

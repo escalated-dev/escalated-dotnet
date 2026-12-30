@@ -377,7 +377,7 @@ public class TicketService
         // Open: not resolved or closed, and not snoozed.
         if (filters.Open == true)
             query = query.Where(t => t.Status != TicketStatus.Resolved && t.Status != TicketStatus.Closed
-                && (t.SnoozedUntil == null || t.SnoozedUntil <= now));
+                && (filters.OpenWithSnoozed || t.SnoozedUntil == null || t.SnoozedUntil <= now));
 
         // Open tickets whose SLA is breached, or whose first response (still unsent)
         // or resolution falls due within the hour.
@@ -604,6 +604,9 @@ public class TicketListFilters
 
     /// <summary>Unresolved, unsnoozed tickets (not resolved or closed, not snoozed).</summary>
     public bool? Open { get; set; }
+
+    /// <summary>Whether <see cref="Open"/> counts snoozed tickets too: a customer is not told of a snooze.</summary>
+    internal bool OpenWithSnoozed { get; init; }
 
     /// <summary>Open tickets whose SLA is breached or falls due within <see cref="SlaAtRiskWindow"/>.</summary>
     public bool? SlaAtRisk { get; set; }

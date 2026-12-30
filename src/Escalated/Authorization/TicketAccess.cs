@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Escalated.Configuration;
+using Escalated.Controllers.Admin;
 using Escalated.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
@@ -39,9 +40,12 @@ public sealed class TicketAccess
     private readonly EscalatedOptions options;
     private readonly IAuthorizationService authorization;
     private readonly EscalatedDbContext db;
+    private readonly IAuthorizationPolicyProvider? policies;
 
-    public TicketAccess(IOptions<EscalatedOptions> options, IAuthorizationService authorization, EscalatedDbContext db)
+    public TicketAccess(IOptions<EscalatedOptions> options, IAuthorizationService authorization, EscalatedDbContext db,
+        IAuthorizationPolicyProvider? policies = null)
     {
+        this.policies = policies;
         this.options = options.Value;
         this.authorization = authorization;
         this.db = db;
@@ -63,6 +67,37 @@ public sealed class TicketAccess
 
     public async Task<bool> IsAdminAsync(ClaimsPrincipal user) =>
         (await authorization.AuthorizeAsync(user, null, EscalatedPolicies.Admin)).Succeeded;
+
+    /// <summary>
+    /// Whether the user is known not to be staff any more. A user id alone cannot answer a host's
+    /// own policy (role claims, say) unless <see cref="EscalatedOptions.TicketAccessUserResolver"/>
+    /// is set; the answer is then false.
+    /// </summary>
+    internal async Task<bool> HasLeftStaffAsync(string userId)
+    {
+        if (options.TicketAccessUserResolver is null)
+        {
+            if (policies is null) return false;
+            if (!IsBuiltIn(await policies.GetPolicyAsync(EscalatedPolicies.Admin), AdminUsersController.AdminRoleSlug)
+                || !IsBuiltIn(await policies.GetPolicyAsync(EscalatedPolicies.Agent), AdminUsersController.AgentRoleSlug, AdminUsersController.AdminRoleSlug))
+                return false;
+
+            // The built-in policies ask the role table. The id is known already: a host's UserIdResolver
+            // may read a claim that a principal made from the id does not have.
+            return !await db.RoleUsers.AsNoTracking().AnyAsync(ru => ru.UserId == userId && ru.Role != null
+                && (ru.Role.Slug == AdminUsersController.AdminRoleSlug || ru.Role.Slug == AdminUsersController.AgentRoleSlug));
+        }
+
+        var user = await PrincipalAsync(userId);
+        return !await IsAgentAsync(user) && !await IsAdminAsync(user);
+    }
+
+    /// <summary>Exactly the policy that <c>AddEscalated</c> adds: a host's own may use the same requirements for less or more.</summary>
+    private static bool IsBuiltIn(AuthorizationPolicy? policy, params string[] roles) =>
+        policy is { Requirements.Count: 3 }
+        && policy.Requirements.OfType<Microsoft.AspNetCore.Authorization.Infrastructure.DenyAnonymousAuthorizationRequirement>().Any()
+        && policy.Requirements.OfType<EscalatedUserRequirement>().Any()
+        && policy.Requirements.OfType<EscalatedRoleRequirement>().Any(r => r.RoleSlugs.ToHashSet().SetEquals(roles));
 
     public async Task<T> ForUserAsync<T>(ClaimsPrincipal user, Func<Task<T>> work, CancellationToken ct = default)
     {

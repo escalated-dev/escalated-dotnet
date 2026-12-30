@@ -122,7 +122,8 @@ agent page.
   the user id, so no session middleware is needed) and returns to the page
   asked for. Failures are errors on the field sent. The challenge and `disable`
   share a limit of 5 attempts per user per minute, then 429. JSON clients get `403 {"two_factor_required": true}`. API
-  token requests are not challenged.
+  token requests are not challenged. Newsletters, plugin endpoints and the live
+  hub are covered too: staff who have not passed the challenge join no room.
 - **Every new login is challenged.** A cookie-authentication sign-in or
   sign-out on any scheme clears the mark (Escalated hooks
   `CookieAuthenticationEvents`). A host that signs users in some other way
@@ -154,6 +155,7 @@ answers 404; a provider's routes answer 404 while another is chosen.
 | `GET {prefix}/sso/login` | Start sign-in with the configured provider |
 | `GET {prefix}/sso/saml/metadata` | SP metadata XML; its URL is the default SP entity ID |
 | `POST {prefix}/sso/saml/acs` | SAML assertion consumer (HTTP-POST binding) |
+| `GET {prefix}/sso/complete` | Finishes a SAML sign-in in the browser that started it |
 | `GET {prefix}/sso/oauth/callback` | OAuth 2 / OIDC redirect URI |
 | `GET\|POST {prefix}/sso/jwt/callback` | JWT hand-off (`jwt` parameter) |
 
@@ -166,7 +168,13 @@ answers 404; a provider's routes answer 404 while another is chosen.
   (`Sso.ClockSkew`, default 120 s, at most 300); `InResponseTo` must be an
   AuthnRequest issued in the last 10 minutes (IdP-initiated responses only with
   `Sso.AllowIdpInitiated`); the assertion ID is single-use. Issued and used IDs
-  live in `escalated_sso_message_ids` (migration `SsoMessageIds`).
+  live in `escalated_sso_message_ids` (migration `SsoMessageIds`). The consumer
+  sends the browser on to `sso/complete` with a data-protected link that works
+  once, for two minutes, and only with the cookie `sso/login` set
+  (`escalated_sso_saml_...`). A host that starts the sign-in itself redirects to
+  `await sso.SamlLoginUrlAsync(HttpContext.Response)` (`SsoService`), which sets
+  that cookie; the overload taking the request does not. IdP-initiated responses have no such cookie and
+  sign in at the consumer.
 - **OAuth 2 / OIDC** (Duende.IdentityModel): authorization code with a
   single-use `state` and a PKCE (`S256`) verifier kept in a data-protected
   cookie for 10 minutes; the code is exchanged at `sso_oauth_token_url` and

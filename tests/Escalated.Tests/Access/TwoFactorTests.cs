@@ -8,11 +8,15 @@ using Escalated.Middleware;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
+using Escalated.Hubs;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections.Features;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using Xunit;
 using static Escalated.Tests.Hosting.InertiaTestSupport;
 
@@ -438,10 +442,9 @@ public class TwoFactorTests
         await using var host = await StartAsync(on: true);
         var (_, secret, codes) = await PassedAsync(host);
         using var scope = host.Services.CreateScope();
-        var failure = new FailFirstCommit();
+        var failure = new RetryingDatabase.FailFirstCommit();
         var options = new DbContextOptionsBuilder<EscalatedDbContext>(scope.ServiceProvider.GetRequiredService<DbContextOptions<EscalatedDbContext>>())
-            .ReplaceService<IExecutionStrategyFactory, RetryOnceFactory>()
-            .AddInterceptors(failure);
+            .UseRetries(failure);
         await using var db = new EscalatedDbContext(options.Options);
         var service = ActivatorUtilities.CreateInstance<TwoFactorService>(scope.ServiceProvider, db);
         Assert.NotNull(await service.EnrolmentAsync("1")); // tracked, as after the challenge filter
@@ -449,37 +452,6 @@ public class TwoFactorTests
         Assert.True(await service.DisableWithCodeAsync("1", recovery ? null : NextCode(secret), recovery ? codes[0] : null));
         Assert.Equal(2, failure.Commits);
         Assert.False(await EnrolledAsync(host));
-    }
-
-    private sealed class TransientFailure : Exception
-    {
-    }
-
-    private sealed class FailFirstCommit : DbTransactionInterceptor
-    {
-        public int Commits { get; private set; }
-
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction,
-            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default) =>
-            ++Commits == 1 ? throw new TransientFailure() : ValueTask.FromResult(result);
-    }
-
-    private sealed class RetryOnceFactory : IExecutionStrategyFactory
-    {
-        private readonly ExecutionStrategyDependencies _dependencies;
-
-        public RetryOnceFactory(ExecutionStrategyDependencies dependencies) => _dependencies = dependencies;
-
-        public IExecutionStrategy Create() => new RetryOnce(_dependencies);
-    }
-
-    private sealed class RetryOnce : ExecutionStrategy
-    {
-        public RetryOnce(ExecutionStrategyDependencies dependencies) : base(dependencies, 1, TimeSpan.Zero)
-        {
-        }
-
-        protected override bool ShouldRetryOn(Exception exception) => exception is TransientFailure;
     }
 
     [Fact]
@@ -588,5 +560,70 @@ public class TwoFactorTests
         Assert.False(escalated.GetProperty("features").GetProperty("two_factor").GetBoolean());
         Assert.False(escalated.GetProperty("two_factor_required").GetBoolean());
         Assert.True(await host.QueryAsync(db => db.TwoFactors.AnyAsync(t => t.UserId == "1" && t.ConfirmedAt != null)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheLiveHubAdmitsStaffOnlyOnceTwoFactorIsPassed(bool on)
+    {
+        await using var host = await StartAsync(on);
+        await StaffAsync(host, "1", admin: false);
+        await EnrolAsync(host, "1");
+        using var scope = host.Services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var features = new FeatureCollection();
+        features.Set<IHttpContextFeature>(new HttpContextFeature { HttpContext = http });
+        var access = scope.ServiceProvider.GetRequiredService<TicketAccess>();
+        var context = new Mock<HubCallerContext>();
+        context.SetupGet(c => c.ConnectionId).Returns("c1");
+        context.SetupGet(c => c.User).Returns(await access.PrincipalAsync("1"));
+        context.SetupGet(c => c.Features).Returns(features);
+        var hub = ActivatorUtilities.CreateInstance<EscalatedHub>(scope.ServiceProvider);
+        hub.Context = context.Object;
+        hub.Groups = new Mock<IGroupManager>().Object;
+
+        if (on)
+        {
+            var refused = await Assert.ThrowsAsync<HubException>(() => hub.JoinTicketList());
+            Assert.Equal("Two-factor authentication is required.", refused.Message);
+        }
+        else
+        {
+            await hub.JoinTicketList();
+        }
+    }
+
+    private sealed class HttpContextFeature : IHttpContextFeature
+    {
+        public HttpContext? HttpContext { get; set; }
+    }
+
+    [Theory]
+    [InlineData("admin/newsletters-archive")]
+    [InlineData("support/administrators")]
+    [InlineData("support/api/plugins-list")]
+    public async Task AHostsRouteThatOnlyBeginsLikeAGuardedOneIsNotChallenged(string template)
+    {
+        await using var host = await StartAsync(on: true);
+        await EnrolAsync(host, "1");
+        using var scope = host.Services.CreateScope();
+        var http = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider,
+            User = new(new System.Security.Claims.ClaimsIdentity(new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "1") }, "host")),
+        };
+        var action = new Microsoft.AspNetCore.Mvc.ActionContext(http, new(), new() { AttributeRouteInfo = new() { Template = template } });
+        var context = new Microsoft.AspNetCore.Mvc.Filters.ResourceExecutingContext(action,
+            new List<Microsoft.AspNetCore.Mvc.Filters.IFilterMetadata>(), new List<Microsoft.AspNetCore.Mvc.ModelBinding.IValueProviderFactory>());
+        var reached = false;
+
+        await ActivatorUtilities.CreateInstance<RequireTwoFactorFilter>(scope.ServiceProvider).OnResourceExecutionAsync(context, () =>
+        {
+            reached = true;
+            return Task.FromResult(new Microsoft.AspNetCore.Mvc.Filters.ResourceExecutedContext(action, new List<Microsoft.AspNetCore.Mvc.Filters.IFilterMetadata>()));
+        });
+
+        Assert.True(reached);
     }
 }

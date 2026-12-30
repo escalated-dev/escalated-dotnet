@@ -255,7 +255,10 @@ run daily by `RetentionPurgeBackgroundService`, soft-deletes closed tickets past
 `retention_closed_tickets` (deletes them with `force`), deletes tickets
 soft-deleted more than 30 days ago, attachment rows and audit logs past their
 periods, and expired guest verification codes. Every period defaults to
-`never`. Attachment files stay in `IAttachmentStorage`, which has no delete. Departments: `POST support/admin/departments`, `PUT` and `DELETE
+`never`. An attachment goes with its file (`IAttachmentStorage.DeleteAsync`),
+unless another attachment uses the same file; a host's own storage has to
+implement that method, or its files stay. The inbound email log keeps a purged
+ticket's rows without sender, subject or text. Departments: `POST support/admin/departments`, `PUT` and `DELETE
 support/admin/departments/{id}`. SLA policies, escalation rules, canned responses,
 macros, statuses and webhooks the same way (`POST support/admin/<name>`, `PUT` and
 `DELETE support/admin/<name>/{id}`), plus `POST

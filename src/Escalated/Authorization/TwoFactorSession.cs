@@ -41,6 +41,25 @@ public static class TwoFactorSession
         }
     }
 
+    /// <summary>
+    /// What a staff user still has to do in this session: <c>challenge</c>, <c>enrol</c>, or null for
+    /// nothing. API token requests are not challenged.
+    /// </summary>
+    public static async Task<string?> PendingAsync(HttpContext context, TwoFactorService twoFactor, string userId, CancellationToken ct = default)
+    {
+        if (!twoFactor.Enabled || context.Items.ContainsKey("EscalatedApiToken"))
+        {
+            return null;
+        }
+
+        if (await twoFactor.ConfirmedForAsync(userId, ct) is not null)
+        {
+            return Passed(context, userId) ? null : "challenge";
+        }
+
+        return await twoFactor.RequiredAsync(ct) ? "enrol" : null;
+    }
+
     public static void MarkPassed(HttpContext context, string userId) =>
         context.Response.Cookies.Append(CookieName, Protector(context).Protect("passed:" + userId), Options(context));
 
@@ -103,7 +122,7 @@ internal sealed class TwoFactorCookieEvents : IPostConfigureOptions<CookieAuthen
 }
 
 /// <summary>
-/// The challenge between the host's login and the admin and agent pages, Laravel's
+/// The challenge between the host's login and the admin and agent pages, newsletters and plugin endpoints, Laravel's
 /// <c>RequireTwoFactor</c>. While two-factor is on, after the host's authorization:
 /// a user with a confirmed enrolment who has not passed the challenge is sent to
 /// <c>{prefix}/two-factor/challenge</c>; while two-factor is required, a staff user without one
@@ -113,6 +132,9 @@ internal sealed class TwoFactorCookieEvents : IPostConfigureOptions<CookieAuthen
 /// </summary>
 public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IAsyncResourceFilter
 {
+    private const string PluginEndpoints = "/P/api/plugins";
+    private static readonly string[] Guarded = { "/P/admin", "/P/agent", "/admin/newsletters", PluginEndpoints };
+
     private readonly TwoFactorService _twoFactor;
     private readonly IOptions<Configuration.EscalatedOptions> _options;
 
@@ -128,40 +150,32 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
         var template = RoutePermissions.Template(context.ActionDescriptor, _options.Value.RoutePrefix);
         var http = context.HttpContext;
         var userId = EscalatedUser.ResolveId(http.User, _options.Value);
-        if (!_twoFactor.Enabled || template is null || userId is null || http.Items.ContainsKey("EscalatedApiToken")
-            || !(template.StartsWith("/P/admin", StringComparison.Ordinal) || template.StartsWith("/P/agent", StringComparison.Ordinal)))
+        if (template is null || userId is null || !Guarded.Any(prefix => RoutePermissions.Under(template, prefix)))
         {
             await next();
             return;
         }
 
-        var prefix = "/" + _options.Value.RoutePrefix.Trim('/');
-        if (await _twoFactor.ConfirmedForAsync(userId, http.RequestAborted) is not null)
+        var root = "/" + _options.Value.RoutePrefix.Trim('/');
+        // Only scripts call a plugin endpoint: they are told, never redirected.
+        var script = RoutePermissions.Under(template, PluginEndpoints);
+        switch (await TwoFactorSession.PendingAsync(http, _twoFactor, userId, http.RequestAborted))
         {
-            if (TwoFactorSession.Passed(http, userId))
-            {
-                await next();
+            case "challenge":
+                Deny(context, root + "/two-factor/challenge", "Two-factor authentication is required.", script);
                 return;
-            }
-
-            Deny(context, prefix + "/two-factor/challenge", "Two-factor authentication is required.");
-            return;
-        }
-
-        var enrolment = template.StartsWith("/P/admin/settings/two-factor", StringComparison.Ordinal);
-        if (!enrolment && await _twoFactor.RequiredAsync(http.RequestAborted))
-        {
-            Deny(context, prefix + "/admin/settings/two-factor", "Set up two-factor authentication to continue.");
-            return;
+            case "enrol" when !RoutePermissions.Under(template, "/P/admin/settings/two-factor"):
+                Deny(context, root + "/admin/settings/two-factor", "Set up two-factor authentication to continue.", script);
+                return;
         }
 
         await next();
     }
 
-    private static void Deny(Microsoft.AspNetCore.Mvc.Filters.ResourceExecutingContext context, string location, string message)
+    private static void Deny(Microsoft.AspNetCore.Mvc.Filters.ResourceExecutingContext context, string location, string message, bool script)
     {
         var request = context.HttpContext.Request;
-        var json = !Ui.InertiaHeaders.IsInertia(request)
+        var json = script || !Ui.InertiaHeaders.IsInertia(request)
             && request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
         if (json)
         {

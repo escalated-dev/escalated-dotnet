@@ -129,26 +129,69 @@ public class ChatSessionService
             throw new InvalidOperationException("Chat session is not in a waiting state.");
 
         if (_access is not null && !await _access.AgentCanViewAsync(agentId, session.TicketId, ct)) throw new TicketAccessDeniedException();
-        session.AgentId = agentId;
-        session.Status = "active";
-        session.AcceptedAt = DateTime.UtcNow;
-        session.UpdatedAt = DateTime.UtcNow;
-        _db.ChatSessions.Update(session);
+
+        // Two agents may both have read it as waiting: only the one whose update still finds it so gets
+        // the chat. The ticket is assigned with it or not at all.
+        // In whole microseconds, which every database keeps: a commit without an answer is known by it.
+        var now = DateTime.UtcNow;
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        try
+        {
+            await ClaimAsync(session, agentId, now, ct);
+        }
+        catch
+        {
+            // Rolled back: forget the assignment, or the next save on this context would make it.
+            // Read again when next needed, so this works without the database too.
+            _db.Entry(session).State = EntityState.Detached;
+            foreach (var entry in _db.ChangeTracker.Entries<Ticket>().Where(e => e.Entity.Id == session.TicketId).ToList())
+                entry.State = EntityState.Detached;
+            throw;
+        }
+
+        _db.ChangeTracker.AcceptAllChanges();
+
+        await _events.DispatchAsync(new ChatSessionAcceptedEvent(session, agentId), ct);
+
+        return session;
+    }
+
+    /// <summary>The chat was no longer waiting when it was to be claimed.</summary>
+    private sealed class ChatTakenException : InvalidOperationException
+    {
+        public ChatTakenException() : base("Chat session is not in a waiting state.") { }
+    }
+
+    private Task ClaimAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct) =>
+        _db.SaveTogetherAsync(
+            token => AssignAsync(session, agentId, now, token),
+            token => _db.ChatSessions.AnyAsync(s => s.Id == session.Id && s.Status == "active" && s.AgentId == agentId && s.AcceptedAt == now, token), ct);
+
+    private async Task AssignAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
+    {
+        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id && s.Status == "waiting")
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.Status, "active")
+                .SetProperty(c => c.AgentId, agentId)
+                .SetProperty(c => c.AcceptedAt, now)
+                .SetProperty(c => c.UpdatedAt, now), ct);
+        if (claimed == 0) throw new ChatTakenException();
 
         // Assign the ticket to the agent
         var ticket = await _db.Tickets.FirstOrDefaultAsync(ticket => ticket.Id == session.TicketId, ct);
         if (ticket != null)
         {
             ticket.AssignedTo = agentId;
-            ticket.UpdatedAt = DateTime.UtcNow;
-            _db.Tickets.Update(ticket);
+            ticket.UpdatedAt = now;
+            // Only these two: on a second attempt the rest of this copy may be out of date.
+            _db.Entry(ticket).Property(t => t.AssignedTo).IsModified = true;
+            _db.Entry(ticket).Property(t => t.UpdatedAt).IsModified = true;
         }
 
-        await _db.SaveChangesAsync(ct);
-
-        await _events.DispatchAsync(new ChatSessionAcceptedEvent(session, agentId), ct);
-
-        return session;
+        // The changes stay pending until the commit, so a second attempt saves them again. The session
+        // is read before it, so the event tells what this agent accepted and not what came after.
+        await _db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
+        await _db.Entry(session).ReloadAsync(ct);
     }
 
     /// <summary>
@@ -228,7 +271,16 @@ public class ChatSessionService
             var route = await _routing.ResolveAsync(toDepartmentId, ct);
             if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.AgentCanViewAsync(route.AgentId, ticket.Id, ct)))
             {
-                session = await AcceptAsync(session.Id, route.AgentId, ct);
+                try
+                {
+                    session = await AcceptAsync(session.Id, route.AgentId, ct);
+                }
+                catch (ChatTakenException)
+                {
+                    // Someone took it from the queue first. The transfer itself is done: answer with the chat as it is now.
+                    if (await FindByIdAsync(session.Id, ct) is not { } current) throw;
+                    session = current;
+                }
             }
         }
 

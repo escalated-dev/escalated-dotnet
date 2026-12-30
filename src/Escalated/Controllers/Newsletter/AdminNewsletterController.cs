@@ -81,11 +81,25 @@ public class AdminNewsletterController : ControllerBase
         }
 
         data.CreatedBy = UserId();
-        _db.Newsletters.Add(data);
+        // Saved and planned together: a dispatch run in between would find nothing to send and mark it sent.
+        // When the answer to the commit is lost, the ID tells whether it went through: never a second newsletter.
+        var id = 0;
+        await _db.SaveTogetherAsync(
+            async token => id = await CreateAndPlanAsync(data, token),
+            token => _db.Newsletters.AnyAsync(n => n.Id == id, token), ct);
+        return NewsletterHttp.Redirect(this, $"/admin/newsletters/{id}");
+    }
+
+    private async Task<int> CreateAndPlanAsync(NewsletterEntity data, CancellationToken ct)
+    {
+        // Each attempt saves a copy of its own.
+        var entity = new NewsletterEntity();
+        _db.Entry(entity).CurrentValues.SetValues(data);
+        _db.Newsletters.Add(entity);
         await _db.SaveChangesAsync(ct);
-        if (data.Status == "sending")
-            await _planner.PlanAsync(data, ct);
-        return NewsletterHttp.Redirect(this, $"/admin/newsletters/{data.Id}");
+        if (entity.Status == "sending")
+            await _planner.PlanAsync(entity, ct);
+        return entity.Id;
     }
 
     [HttpPost("preview")]
@@ -160,10 +174,57 @@ public class AdminNewsletterController : ControllerBase
     {
         await _permissions.RequireAsync(HttpContext, "newsletters.manage", ct);
         var entity = await FindNewsletterAsync(newsletter, ct);
+        if (entity.Status is not ("draft" or "scheduled"))
+            return UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
+        // What a scheduled newsletter says is what will be sent, whatever status the form asks for.
+        if (entity.Status == "scheduled")
+            await _permissions.RequireAsync(HttpContext, "newsletters.send", ct);
         var data = await ValidateFormAsync(body, ct);
         if (data.Status is "scheduled" or "sending")
             await _permissions.RequireAsync(HttpContext, "newsletters.send", ct);
 
+        // Saved and planned together, and only if the newsletter is still what was checked above:
+        // the dispatcher may have started sending it meanwhile.
+        var status = entity.Status;
+        var saved = false;
+        var stamp = DateTime.UtcNow;
+        stamp = stamp.AddTicks(-(stamp.Ticks % TimeSpan.TicksPerMicrosecond)); // what every database keeps
+        string? planned = null;
+        try
+        {
+            await _db.SaveTogetherAsync(
+                async token =>
+                {
+                    saved = await SaveAndPlanAsync(newsletter, status, data, stamp, token);
+                    planned = _db.ChangeTracker.Entries<NewsletterDelivery>().Where(e => e.Entity.NewsletterId == newsletter)
+                        .Select(e => e.Entity.TrackingToken).FirstOrDefault();
+                },
+                // Whether a commit without an answer went through: by a delivery it planned, or by its time.
+                token => planned is not null
+                    ? _db.NewsletterDeliveries.AnyAsync(d => d.TrackingToken == planned, token)
+                    : _db.Newsletters.AnyAsync(n => n.Id == newsletter && n.UpdatedAt == stamp, token), ct);
+        }
+        catch
+        {
+            // Or the caller's next save would make the change that failed.
+            _db.Entry(entity).State = EntityState.Detached;
+            throw;
+        }
+
+        return saved
+            ? NewsletterHttp.Redirect(this, $"/admin/newsletters/{newsletter}")
+            : UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
+    }
+
+    private async Task<bool> SaveAndPlanAsync(int newsletter, string status, NewsletterEntity data, DateTime stamp, CancellationToken ct)
+    {
+        if (await _db.Newsletters.Where(n => n.Id == newsletter && n.Status == status)
+                .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, stamp), ct) == 0)
+            return false;
+
+        // Each attempt starts from the database: the context holds what was read before.
+        var entity = await FindNewsletterAsync(newsletter, ct);
+        await _db.Entry(entity).ReloadAsync(ct);
         entity.Subject = data.Subject;
         entity.FromEmail = data.FromEmail;
         entity.FromName = data.FromName;
@@ -174,12 +235,12 @@ public class AdminNewsletterController : ControllerBase
         entity.BodyMarkdown = data.BodyMarkdown;
         entity.Status = data.Status;
         entity.ScheduledAt = data.ScheduledAt;
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedAt = stamp;
         await _db.SaveChangesAsync(ct);
 
         if (entity.Status == "sending")
             await _planner.PlanAsync(entity, ct);
-        return NewsletterHttp.Redirect(this, $"/admin/newsletters/{entity.Id}");
+        return true;
     }
 
     [HttpDelete("{newsletter:int}")]
@@ -187,9 +248,9 @@ public class AdminNewsletterController : ControllerBase
     {
         await _permissions.RequireAsync(HttpContext, "newsletters.manage", ct);
         var entity = await FindNewsletterAsync(newsletter, ct);
-        if (entity.Status != "draft") return UnprocessableEntity("Only drafts can be deleted");
-        _db.Newsletters.Remove(entity);
-        await _db.SaveChangesAsync(ct);
+        // Asked in the delete itself: sending may start after it was read.
+        if (await _db.Newsletters.Where(n => n.Id == entity.Id && n.Status == "draft").ExecuteDeleteAsync(ct) == 0)
+            return UnprocessableEntity("Only drafts can be deleted");
         return NewsletterHttp.Redirect(this, "/admin/newsletters");
     }
 

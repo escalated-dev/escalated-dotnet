@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Localization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Escalated.Authorization;
 using Escalated.Widget;
@@ -250,7 +251,8 @@ public static class EscalatedServiceCollectionExtensions
         services.AddScoped<AuditLogService>();
         services.AddScoped<AdvancedReportingService>();
         services.AddScoped<SettingsService>();
-        services.AddScoped<DataRetentionService>();
+        services.AddScoped(sp => new DataRetentionService(sp.GetRequiredService<EscalatedDbContext>(), sp.GetRequiredService<SettingsService>(),
+            new Lazy<IAttachmentStorage?>(() => sp.GetService<IAttachmentStorage>()), sp.GetService<ILogger<DataRetentionService>>()));
         services.AddScoped<CustomFieldService>();
         services.AddScoped<ImportService>();
         // The admin Import wizard: credential sealing, and the in-process run a
@@ -334,6 +336,8 @@ public static class EscalatedServiceCollectionExtensions
             return new NewsletterRenderer(new NewsletterRendererOptions
             {
                 BaseUrl = newsletter.BaseUrl,
+                LinkProtector = provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()?
+                    .CreateProtector("Escalated.Newsletters.Click"),
                 DefaultTheme = newsletter.DefaultTheme,
                 TrackingEnabled = newsletter.TrackingEnabled,
                 ThemesDir = newsletter.ThemesDir

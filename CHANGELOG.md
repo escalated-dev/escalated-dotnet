@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The customer ticket API (`support/tickets`: list, show, create, reply, close, reopen) returns
+  only what a customer may read. Internal notes, the assignee, staff ids, SLA targets, metadata
+  and other people's linked tickets are gone; `activities` and `tags` are now always empty
+  lists. The remaining fields keep their names. Filters on staff-only state are ignored there.
+- With roles and permissions on, the permission for a status change, a bulk action or an internal
+  reply is asked for in whatever form the request body has. The bulk actions `close`, `resolve` and
+  `change_priority` now need `ticket.edit`, and the first two also `ticket.close`. On these routes a
+  body that cannot be read is answered with 400.
+- Two-factor also covers plugin endpoints, newsletters and the live hub.
+- A newsletter can be edited only while it is a draft or scheduled, and editing a scheduled one
+  needs the `newsletters.send` permission.
+- An API token can only be given to staff. With roles and permissions on, its owner may not hold
+  a permission that the person creating it lacks.
+- A SAML sign-in finishes only in the browser that started it, at the new `sso/complete` route.
+  IdP-initiated sign-in, where allowed, works as before. If your own code starts the sign-in, call
+  `SsoService.SamlLoginUrlAsync` with the `HttpResponse`: it also sets the cookie that the browser
+  needs to finish. The overload with the `HttpRequest` returns only the URL.
+- Newsletter webhooks find the delivery by its Message-ID only, no longer by the recipient's
+  address. For bounces and complaints to be recorded, the mail must be sent with the Message-ID
+  `<n-{newsletter id}-{tracking token}@your-domain>`. Postmark replaces the Message-ID: there,
+  also send `n-{newsletter id}-{tracking token}` as the metadata field `escalated_message_id`.
+  For SES, turn on "include original headers" for the notifications.
+- Click links in newsletters are signed. Links mailed before this version still work when the
+  newsletter contains the address; other addresses get a "no longer available" page.
+- With roles and permissions on, a macro runs only when the user holds the permission for every
+  step. The JSON macro routes no longer run another person's private macro.
+- Assignees and followers who are no longer staff get no more ticket mail. If your own
+  authorization policies decide who is staff, set `TicketAccessUserResolver` for this check.
+
+### Fixed
+
+- Data retention deletes attachment files with their rows, unless another attachment uses the
+  same file, and clears the logged text of the emails of a deleted ticket. If you have your own
+  `IAttachmentStorage`, implement `DeleteAsync`; until then its files stay where they are.
+  Also set `PathComparison` there: without it, a file is kept while another attachment's path
+  differs from it only in upper and lower case.
+- Run the new `AttachmentFileIndex` migration (SQLite and PostgreSQL; there is none for SQL Server).
+  It makes the search for attachments that share a file faster.
+- A scheduled newsletter that is sent by hand at the moment it falls due goes out once.
+- A scheduled newsletter that cannot be prepared no longer holds up the others.
+- A paused newsletter is no longer mailed, and two dispatch runs at the same moment no longer send
+  the same delivery twice. Pausing works at once, and a sent mail stays sent when saving that fails.
+- A new newsletter that is sent at once is saved together with its deliveries, so a dispatch run in
+  between can no longer mark it as sent.
+- Deleting a draft newsletter is refused when its sending has started in the meantime.
+- Only one agent gets a waiting chat when two accept it at the same moment.
+
 ## [0.2.20] - 2026-12-30
 
 ### Changed

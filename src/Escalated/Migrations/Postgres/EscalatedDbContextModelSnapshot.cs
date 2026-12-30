@@ -494,6 +494,8 @@ namespace Escalated.Migrations.Postgres
 
                     b.HasIndex("AttachableType", "AttachableId");
 
+                    b.HasIndex("Disk", "Path");
+
                     b.ToTable("escalated_attachments", (string)null);
                 });
 

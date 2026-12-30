@@ -15,6 +15,9 @@ namespace Escalated.Hubs;
 /// room needs a user who may view that ticket, or a guest presenting the ticket's
 /// <c>guest_token</c>. A chat room needs a user who may view the chat's ticket, or the
 /// visitor presenting that chat's <c>chat_token</c> (or the ticket's <c>guest_token</c>).</para>
+///
+/// <para>Staff who still have to pass or set up two-factor join nothing. The check reads the
+/// cookies the connection was opened with, so a page reconnects after the challenge.</para>
 /// </summary>
 public class EscalatedHub : Hub
 {
@@ -22,18 +25,31 @@ public class EscalatedHub : Hub
     private readonly EscalatedDbContext? db;
     private readonly TicketRealtimeAudience? audience;
     private readonly TicketBroadcastService? broadcasts;
+    private readonly TwoFactorService? twoFactor;
     private readonly bool legacyGuestTokens;
     public EscalatedHub(TicketAccess? access = null, EscalatedDbContext? db = null, TicketRealtimeAudience? audience = null, TicketBroadcastService? broadcasts = null,
-        Microsoft.Extensions.Options.IOptions<Escalated.Configuration.EscalatedOptions>? options = null)
+        Microsoft.Extensions.Options.IOptions<Escalated.Configuration.EscalatedOptions>? options = null, TwoFactorService? twoFactor = null)
     {
         this.access = access;
         this.db = db;
         this.audience = audience;
         this.broadcasts = broadcasts;
+        this.twoFactor = twoFactor;
         legacyGuestTokens = options?.Value.GuestAccess.LegacyTokens == true;
     }
 
     private bool Restricted => access?.IsRestricted == true;
+
+    private async Task<bool> IsStaffAsync() => await access!.IsAdminAsync(Context.User!) || await access.IsAgentAsync(Context.User!);
+
+    /// <summary>Refuses staff whose session has not finished two-factor.</summary>
+    private async Task RequireTwoFactorAsync(string userId)
+    {
+        if (twoFactor is not { Enabled: true }) return;
+        var http = Context.GetHttpContext();
+        if (http is null || await TwoFactorSession.PendingAsync(http, twoFactor, userId) is not null)
+            throw new HubException("Two-factor authentication is required.");
+    }
 
     /// <summary>Authorizes the caller for <paramref name="room"/>, then adds it.</summary>
     private async Task SubscribeAsync(string room, int? ticketId = null, bool staffOnly = false, int? chatSessionId = null)
@@ -45,7 +61,9 @@ public class EscalatedHub : Hub
         string? token = null;
         if (userId is not null)
         {
-            if (staffOnly && !await access.IsAdminAsync(Context.User!) && !await access.IsAgentAsync(Context.User!)) throw new HubException("Access denied.");
+            var staff = await IsStaffAsync();
+            if (staffOnly && !staff) throw new HubException("Access denied.");
+            if (staff) await RequireTwoFactorAsync(userId);
             if (ticketId is not null && !await access.CanViewAsync(Context.User!, ticketId.Value)) throw new HubException("Ticket not found.");
         }
         else
@@ -110,8 +128,8 @@ public class EscalatedHub : Hub
     {
         if (access is null) throw new HubException("Access denied.");
         var userId = access.UserId(Context.User);
-        if (userId is null || (!await access.IsAdminAsync(Context.User!) && !await access.IsAgentAsync(Context.User!)))
-            throw new HubException("Access denied.");
+        if (userId is null || !await IsStaffAsync()) throw new HubException("Access denied.");
+        await RequireTwoFactorAsync(userId);
         await Groups.AddToGroupAsync(Context.ConnectionId, Escalated.Services.AgentPanelService.NotificationGroup(userId));
     }
 

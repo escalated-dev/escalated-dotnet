@@ -77,6 +77,7 @@ public class NotificationEmailTests
             });
         await host.GrantRoleAsync(Agent, "escalated-agent");
         await host.GrantRoleAsync(OtherAgent, "escalated-agent");
+        await host.GrantRoleAsync(Follower, "escalated-agent");
         return (host, mail);
     }
 
@@ -448,5 +449,86 @@ public class NotificationEmailTests
         }
 
         public void Dispose() => listener.Stop();
+    }
+
+    [Fact]
+    public async Task SomeoneWhoLeftTheStaff_GetsNoMoreMailAsAssigneeOrFollower()
+    {
+        var (host, mail) = await StartAsync();
+        await using var _ = host;
+        var id = await CustomerTicketAsync(host, Agent, Follower);
+        await host.SeedAsync(db => db.RoleUsers.Where(r => r.UserId == Agent || r.UserId == Follower).ExecuteDeleteAsync());
+
+        var response = await host.ClientFor(OtherAgent).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Equal(new[] { "customer7@example.com" }, mail.To);
+    }
+
+    [Fact]
+    public async Task StaffAHostsOwnPolicyAdmits_KeepTheirMail()
+    {
+        var mail = new RecordingTransport();
+        await using var host = await EscalatedTestHost.StartAsync(null, services =>
+        {
+            services.AddSingleton<IEscalatedMailTransport>(mail);
+            services.AddSingleton<IUserDirectory, Directory>();
+            services.AddAuthorization(o => o.AddPolicy(Escalated.Authorization.EscalatedPolicies.Agent, p => p.RequireClaim("team", "support")));
+        });
+        var id = await CustomerTicketAsync(host, Agent);
+
+        var response = await host.ClientFor(OtherAgent, ("team", "support")).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Contains("agent5@example.com", mail.To);
+    }
+
+    [Fact]
+    public async Task StaffKeepTheirMail_WhenTheHostReadsTheUserIdFromItsOwnClaim()
+    {
+        var mail = new RecordingTransport();
+        await using var host = await EscalatedTestHost.StartAsync(o => o.UserIdResolver = user => user.FindFirst("employee_id")?.Value, services =>
+        {
+            services.AddSingleton<IEscalatedMailTransport>(mail);
+            services.AddSingleton<IUserDirectory, Directory>();
+        });
+        await host.GrantRoleAsync(Agent, "escalated-agent");
+        await host.GrantRoleAsync(OtherAgent, "escalated-agent");
+        var id = await CustomerTicketAsync(host, Agent);
+
+        var response = await host.ClientFor("login-name", ("employee_id", OtherAgent)).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Contains("agent5@example.com", mail.To);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("support-lead")]
+    public async Task StaffKeepTheirMail_WhenAHostsPolicyUsesTheBuiltInRequirementsItsOwnWay(string? role)
+    {
+        var mail = new RecordingTransport();
+        await using var host = await EscalatedTestHost.StartAsync(null, services =>
+        {
+            services.AddSingleton<IEscalatedMailTransport>(mail);
+            services.AddSingleton<IUserDirectory, Directory>();
+            services.AddAuthorization(o => o.AddPolicy(Escalated.Authorization.EscalatedPolicies.Agent, p =>
+            {
+                p.RequireAuthenticatedUser();
+                if (role is not null) p.AddRequirements(new Escalated.Authorization.EscalatedUserRequirement(), new Escalated.Authorization.EscalatedRoleRequirement(role));
+            }));
+        });
+        if (role is not null)
+        {
+            await host.GrantRoleAsync(Agent, role);
+            await host.GrantRoleAsync(OtherAgent, role);
+        }
+
+        var id = await CustomerTicketAsync(host, Agent);
+
+        var response = await host.ClientFor(OtherAgent).PostAsJsonAsync($"/support/agent/tickets/{id}/reply", new { body = "On it" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Contains("agent5@example.com", mail.To);
     }
 }

@@ -28,7 +28,11 @@ public sealed class SsoException : Exception
     }
 }
 
-public sealed record SsoIdentity(string Email, string Name, string Role);
+public sealed record SsoIdentity(string Email, string Name, string Role)
+{
+    /// <summary>The SAML request this answers; null for other providers and IdP-initiated responses.</summary>
+    public string? RequestId { get; init; }
+}
 
 /// <summary>
 /// Single sign-on through the provider an admin picks in Admin &gt; Settings &gt; SSO (ADR
@@ -197,6 +201,10 @@ public class SsoService
         return await _db.SsoMessageIds.Where(m => m.Kind == kind && m.MessageId == id && m.ExpiresAt >= now).ExecuteDeleteAsync(ct) == 1;
     }
 
+    /// <summary>Uses up the hand-off of a SAML request, so its link signs in once.</summary>
+    internal Task<bool> ClaimHandoffAsync(string requestId, CancellationToken ct) =>
+        ClaimAsync("saml_handoff", requestId, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + SamlRequestTtl, ct);
+
     /// <summary>Claims an ID seen for the first time: false when it was already claimed (a replay).</summary>
     private async Task<bool> ClaimAsync(string kind, string id, long expiresAt, CancellationToken ct)
     {
@@ -227,8 +235,40 @@ public class SsoService
 
     // --- SAML ---
 
-    /// <summary>The IdP sign-in URL for a new AuthnRequest (HTTP-Redirect binding); its ID is stored server side.</summary>
-    public async Task<string> SamlLoginUrlAsync(HttpRequest request, CancellationToken ct = default)
+    /// <summary>
+    /// Starts a SAML sign-in: the IdP sign-in URL for a new AuthnRequest, with the cookie on
+    /// <paramref name="response"/> that lets this browser, and no other, finish it at <c>sso/complete</c>.
+    /// Redirect the same response to the URL.
+    /// </summary>
+    public async Task<string> SamlLoginUrlAsync(HttpResponse response, CancellationToken ct = default)
+    {
+        var request = response.HttpContext.Request;
+        var (url, requestId) = await SamlStartAsync(request, ct);
+        // A cookie of its own per request, so two tabs work.
+        response.Cookies.Append(SamlCookie(requestId), "1", new CookieOptions
+        {
+            Path = "/",
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = request.IsHttps,
+            MaxAge = TimeSpan.FromMinutes(12),
+            IsEssential = true,
+        });
+        return url;
+    }
+
+    internal static string SamlCookie(string requestId) =>
+        "escalated_sso_saml_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(requestId)))[..32].ToLowerInvariant();
+
+    /// <summary>
+    /// The IdP sign-in URL for a new AuthnRequest (HTTP-Redirect binding); its ID is stored server side.
+    /// This sets no cookie, so the sign-in cannot be finished: to send a browser there, use
+    /// <see cref="SamlLoginUrlAsync(HttpResponse, CancellationToken)"/>.
+    /// </summary>
+    public async Task<string> SamlLoginUrlAsync(HttpRequest request, CancellationToken ct = default) =>
+        (await SamlStartAsync(request, ct)).Url;
+
+    private async Task<(string Url, string RequestId)> SamlStartAsync(HttpRequest request, CancellationToken ct = default)
     {
         var config = await ConfigAsync(ct);
         IdpCertificate(config["sso_certificate"]);
@@ -253,7 +293,7 @@ public class SsoService
             deflate.Write(Encoding.UTF8.GetBytes(xml));
         }
 
-        return idpUrl + (idpUrl.Contains('?') ? "&" : "?") + "SAMLRequest=" + Uri.EscapeDataString(Convert.ToBase64String(output.ToArray()));
+        return (idpUrl + (idpUrl.Contains('?') ? "&" : "?") + "SAMLRequest=" + Uri.EscapeDataString(Convert.ToBase64String(output.ToArray())), id);
     }
 
     public string SamlMetadata(HttpRequest request) =>
@@ -378,7 +418,8 @@ public class SsoService
         }
 
         return Identity(email, attributes.GetValueOrDefault(Or(config["sso_attr_name"], "name"), string.Empty),
-            attributes.GetValueOrDefault(Or(config["sso_attr_role"], "role"), string.Empty));
+            attributes.GetValueOrDefault(Or(config["sso_attr_role"], "role"), string.Empty)) with
+        { RequestId = inResponseTo };
     }
 
     private static void VerifySignature(XmlDocument document, XmlElement assertion, X509Certificate2 certificate)

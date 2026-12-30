@@ -1,7 +1,9 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Escalated.Models;
+using Microsoft.AspNetCore.DataProtection;
 using NewsletterEntity = Escalated.Models.Newsletter.Newsletter;
 using NewsletterTemplate = Escalated.Models.Newsletter.NewsletterTemplate;
 using NewsletterDelivery = Escalated.Models.Newsletter.NewsletterDelivery;
@@ -30,7 +32,56 @@ public class NewsletterRenderer
         _options = options;
     }
 
+    /// <summary>
+    /// The mail for a delivery. Previews and test mails, which have no stored delivery, get
+    /// direct links.
+    /// </summary>
     public string Render(NewsletterDelivery delivery, NewsletterEntity newsletter, Contact contact, NewsletterTemplate? template = null)
+    {
+        var themed = RenderUntracked(delivery, newsletter, contact, template);
+
+        if (!_options.TrackingEnabled) return themed;
+        return InjectPixel(RewriteLinks(themed, delivery, tracked: delivery.Id > 0), delivery);
+    }
+
+    /// <summary>
+    /// The page for "view in browser". Its links are direct: it shows the newsletter as it is
+    /// now, and only links that were mailed are signed.
+    /// </summary>
+    public string RenderForBrowser(NewsletterDelivery delivery, NewsletterEntity newsletter, Contact contact, NewsletterTemplate? template = null)
+    {
+        var themed = RenderUntracked(delivery, newsletter, contact, template);
+
+        if (!_options.TrackingEnabled) return themed;
+        return InjectPixel(RewriteLinks(themed, delivery, tracked: false), delivery);
+    }
+
+    /// <summary>Whether <paramref name="signature"/> is the one a mailed link to <paramref name="target"/> carries.</summary>
+    public bool IsSignedLink(string token, string target, string? signature)
+    {
+        if (_options.LinkProtector is null || string.IsNullOrEmpty(signature)) return false;
+        try
+        {
+            return _options.LinkProtector.Unprotect(signature) == LinkDigest(token, target);
+        }
+        catch (CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the newsletter links to <paramref name="target"/>: the check for mail sent before
+    /// links were signed.
+    /// </summary>
+    public bool ContainsLink(string target, NewsletterDelivery delivery, NewsletterEntity newsletter, Contact contact, NewsletterTemplate? template = null) =>
+        AnchorRegex.Matches(RenderUntracked(delivery, newsletter, contact, template))
+            .Any(m => m.Groups[3].Value == target || WebUtility.HtmlDecode(m.Groups[3].Value) == target);
+
+    private static string LinkDigest(string token, string target) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token + "|" + target)));
+
+    private string RenderUntracked(NewsletterDelivery delivery, NewsletterEntity newsletter, Contact contact, NewsletterTemplate? template)
     {
         var bodyMd = newsletter.BodyMarkdown ?? template?.BodyMarkdown ?? string.Empty;
         var themeSlug = newsletter.Theme ?? template?.Theme ?? _options.DefaultTheme;
@@ -38,7 +89,7 @@ public class NewsletterRenderer
         var body = MarkdownToHtml(bodyMd);
         body = ResolveMergeFields(body, contact, delivery);
 
-        var themed = RenderTheme(themeSlug, new Dictionary<string, string>
+        return RenderTheme(themeSlug, new Dictionary<string, string>
         {
             ["subject"] = newsletter.Subject ?? string.Empty,
             ["body"] = body,
@@ -49,9 +100,6 @@ public class NewsletterRenderer
             ["brand.logo_url"] = _options.Brand.LogoUrl ?? string.Empty,
             ["brand.physical_address"] = _options.Brand.PhysicalAddress ?? string.Empty,
         });
-
-        if (!_options.TrackingEnabled) return themed;
-        return InjectPixel(RewriteLinks(themed, delivery), delivery);
     }
 
     public string UnsubscribeUrl(NewsletterDelivery d) =>
@@ -104,7 +152,7 @@ public class NewsletterRenderer
         return source;
     }
 
-    private string RewriteLinks(string html, NewsletterDelivery delivery)
+    private string RewriteLinks(string html, NewsletterDelivery delivery, bool tracked)
     {
         var unsub = UnsubscribeUrl(delivery);
         var view = ViewInBrowserUrl(delivery);
@@ -118,12 +166,14 @@ public class NewsletterRenderer
             var scheme = (href.Split(':', 2).FirstOrDefault() ?? string.Empty).ToLowerInvariant();
             if (!AllowedSchemes.Contains(scheme)) return $"{prefix}{quote}#{quote}";
             if (scheme is "mailto" or "tel") return m.Value;
-            if (href.StartsWith(unsub) || href.StartsWith(view)) return m.Value;
+            if (!tracked || href.StartsWith(unsub) || href.StartsWith(view)) return m.Value;
 
             var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(href))
                 .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-            var tracked = $"{_options.BaseUrl.TrimEnd('/')}/escalated/n/c/{delivery.TrackingToken}?u={encoded}";
-            return $"{prefix}{quote}{tracked}{quote}";
+            var url = $"{_options.BaseUrl.TrimEnd('/')}/escalated/n/c/{delivery.TrackingToken}?u={encoded}";
+            if (_options.LinkProtector is { } protector)
+                url += "&amp;s=" + protector.Protect(LinkDigest(delivery.TrackingToken, href));
+            return $"{prefix}{quote}{url}{quote}";
         });
     }
 
@@ -145,6 +195,12 @@ public class NewsletterRendererOptions
     public string ThemesDir { get; set; } = string.Empty;
     public Func<string, string>? MarkdownToHtml { get; set; }
     public NewsletterBrand Brand { get; set; } = new();
+
+    /// <summary>
+    /// Signs click-tracking links. <c>AddEscalated</c> sets it. Without it, a click is only
+    /// redirected to a link the newsletter contains.
+    /// </summary>
+    public IDataProtector? LinkProtector { get; set; }
 }
 
 public class NewsletterBrand

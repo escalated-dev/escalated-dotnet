@@ -6,6 +6,7 @@ using Escalated.Data;
 using Escalated.Models;
 using Escalated.Services.Newsletter;
 using Escalated.Tests.Services.Newsletter;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -42,6 +43,8 @@ public class NewsletterControllerTests
     {
         var db = TestHelpers.CreateInMemoryDb();
         var token = await SeedDeliveryAsync(db);
+        await db.Newsletters.ExecuteUpdateAsync(s => s.SetProperty(n => n.BodyMarkdown, "[a page](https://example.com/page)"));
+        db.ChangeTracker.Clear();
         var tracker = CreateTracker(db);
         var controller = CreatePublicController(db, tracker);
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes("https://example.com/page"))
@@ -159,11 +162,91 @@ public class NewsletterControllerTests
         Assert.IsType<NotFoundResult>(executing.Result);
     }
 
+    [Fact]
+    public async Task Click_GoesOnlyWhereTheMailedLinkWent()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var token = await SeedDeliveryAsync(db);
+        await db.Newsletters.ExecuteUpdateAsync(s => s.SetProperty(n => n.BodyMarkdown, "[a page](https://example.com/page?a=1&b=2)"));
+        db.ChangeTracker.Clear();
+        var delivery = await db.NewsletterDeliveries.Include(d => d.Newsletter).Include(d => d.Contact).SingleAsync();
+        var renderer = TrackingRenderer();
+        var html = renderer.Render(delivery, delivery.Newsletter!, delivery.Contact!);
+        var link = System.Text.RegularExpressions.Regex.Match(html, "/escalated/n/c/[^?]+\\?u=([^&\"]+)&amp;s=([^\"]+)\"");
+        Assert.True(link.Success, html);
+        var controller = CreatePublicController(db, CreateTracker(db), renderer);
+        string Encode(string url) => Convert.ToBase64String(Encoding.UTF8.GetBytes(url)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+        // The signed link works after the newsletter's text changed.
+        await db.Newsletters.ExecuteUpdateAsync(s => s.SetProperty(n => n.BodyMarkdown, "Hi"));
+        db.ChangeTracker.Clear();
+        Assert.IsType<RedirectResult>(await controller.Click(token, link.Groups[1].Value, CancellationToken.None, link.Groups[2].Value));
+
+        // Another address, unsigned or with that link's signature, does not.
+        foreach (var signature in new[] { null, link.Groups[2].Value, "forged" })
+        {
+            var page = Assert.IsType<ContentResult>(await controller.Click(token, Encode("https://elsewhere.example/"), CancellationToken.None, signature));
+            Assert.Equal(404, page.StatusCode);
+        }
+
+        Assert.Equal(1, await db.NewsletterDeliveries.Select(d => d.ClicksCount).SingleAsync());
+        Assert.DoesNotContain("/escalated/n/c/", renderer.RenderForBrowser(delivery, delivery.Newsletter!, delivery.Contact!));
+    }
+
+    [Theory]
+    [InlineData("postmark", """{"RecordType":"SpamComplaint","MessageID":"883953f4-6105-42a2-a16a-77a8eac79483","Email":"recipient@example.com","Metadata":{"escalated_message_id":"ID"}}""")]
+    [InlineData("ses", """{"notificationType":"Complaint","mail":{"messageId":"0100018c-ses-000000","destination":["recipient@example.com"],"commonHeaders":{"messageId":"<ID@example.com>"}}}""")]
+    [InlineData("ses", """{"notificationType":"Complaint","mail":{"messageId":"0100018c-ses-000000","headers":[{"name":"From","value":"news@example.com"},{"name":"Message-ID","value":"<ID@example.com>"}]}}""")]
+    public async Task Webhooks_FindTheDeliveryThoughTheProviderAssignsItsOwnId(string provider, string payload)
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await NewsletterTestHelpers.SeedNewsletterGraphAsync(db, deliveryStatus: "sent");
+        await db.NewsletterDeliveries.ExecuteUpdateAsync(s => s.SetProperty(d => d.TrackingToken, "abc123"));
+        db.ChangeTracker.Clear();
+        var newsletter = await db.NewsletterDeliveries.Select(d => d.NewsletterId).SingleAsync();
+        var body = JsonDocument.Parse(payload.Replace("ID@", $"n-{newsletter}-abc123@").Replace("\"ID\"", $"\"n-{newsletter}-abc123\"")).RootElement;
+        var controller = CreateWebhookController(db);
+
+        _ = provider == "ses" ? await controller.Ses(body, CancellationToken.None) : await controller.Postmark(body, CancellationToken.None);
+
+        Assert.Equal("complained", await db.NewsletterDeliveries.Select(d => d.Status).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Webhooks_DoNotActOnAnEmailAddressAlone()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await NewsletterTestHelpers.SeedNewsletterGraphAsync(db, deliveryStatus: "sent");
+        db.ChangeTracker.Clear();
+        var controller = CreateWebhookController(db);
+        JsonElement Json(string json) => JsonDocument.Parse(json).RootElement;
+
+        await controller.Sendgrid(Json("""[{"event":"spamreport","email":"recipient@example.com"},{"event":"bounce","email":"recipient@example.com"}]"""), CancellationToken.None);
+        await controller.Postmark(Json("""{"RecordType":"SpamComplaint","Email":"recipient@example.com"}"""), CancellationToken.None);
+
+        Assert.Equal("sent", await db.NewsletterDeliveries.Select(d => d.Status).SingleAsync());
+        Assert.Null((await db.Contacts.SingleAsync()).MarketingOptOutAt);
+    }
+
+    private static NewsletterRenderer TrackingRenderer() => new(new NewsletterRendererOptions
+    {
+        BaseUrl = "http://localhost",
+        ThemesDir = NewsletterTestHelpers.ThemesDir(),
+        TrackingEnabled = true,
+        MarkdownToHtml = LinkMarkdown,
+        LinkProtector = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider().CreateProtector("test"),
+    });
+
+    /// <summary>The one bit of Markdown these tests need, as a host's converter would write it.</summary>
+    private static string LinkMarkdown(string markdown) => System.Text.RegularExpressions.Regex.Replace(markdown, @"\[(.+?)\]\((.+?)\)",
+        m => $"<a href=\"{m.Groups[2].Value.Replace("&", "&amp;")}\">{m.Groups[1].Value}</a>");
+
     private static NewsletterTracker CreateTracker(EscalatedDbContext db) =>
         new(db, new BounceSuppressionStore(db), new FakeNewsletterClock(DateTime.UtcNow));
 
-    private static NewsletterPublicController CreatePublicController(EscalatedDbContext db, NewsletterTracker tracker) =>
-        new(tracker, NewsletterTestHelpers.CreateRenderer(), db)
+    private static NewsletterPublicController CreatePublicController(EscalatedDbContext db, NewsletterTracker tracker,
+        NewsletterRenderer? renderer = null) =>
+        new(tracker, renderer ?? TrackingRenderer(), db)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
         };
@@ -211,5 +294,22 @@ public class NewsletterControllerTests
         db.RoleUsers.Add(new RoleUser { RoleId = role.Id, UserId = "admin-user" });
         db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = permission.Id });
         await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Click_OnAnOldLinkWhoseThemeIsGoneShowsTheUnavailablePage()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var token = await SeedDeliveryAsync(db);
+        var renderer = new NewsletterRenderer(new NewsletterRendererOptions
+        {
+            BaseUrl = "http://localhost",
+            ThemesDir = Path.Combine(Path.GetTempPath(), "gone-" + Guid.NewGuid().ToString("N")),
+        });
+        var url = Convert.ToBase64String(Encoding.UTF8.GetBytes("https://example.com/")).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+        var page = Assert.IsType<ContentResult>(await CreatePublicController(db, CreateTracker(db), renderer).Click(token, url, CancellationToken.None, null));
+
+        Assert.Equal(404, page.StatusCode);
     }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Escalated.Authorization;
 using Escalated.Middleware;
 using Escalated.Models;
 using Escalated.Ui;
@@ -222,6 +223,7 @@ public partial class AdminPageController
         {
             errors["user_id"] = "The selected user is invalid.";
         }
+        else if (await ApiTokenOwner.RefusalAsync(HttpContext, userId.Value, ct) is { } refusal) errors["user_id"] = refusal;
 
         var abilities = input.List("abilities");
         if (abilities.Count == 0) errors["abilities"] = "The abilities field is required.";

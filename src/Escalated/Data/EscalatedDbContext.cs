@@ -199,6 +199,9 @@ public class EscalatedDbContext : DbContext
         modelBuilder.Entity<Ticket>().Property(t => t.AccountType).UseCollation(collation);
         modelBuilder.Entity<Ticket>().Property(t => t.AccountId).UseCollation(collation);
         modelBuilder.Entity<Ticket>().HasIndex(t => new { t.AccountType, t.AccountId });
+        // Data retention looks attachments up by their file. Not on SQL Server: its index keys may have
+        // 1700 bytes, so a long path could no longer be saved.
+        if (!Database.IsSqlServer()) modelBuilder.Entity<Attachment>().HasIndex(a => new { a.Disk, a.Path });
         if (Database.IsNpgsql()) modelBuilder.Entity<PluginStoreRecord>().Property(r => r.Data).HasColumnType("jsonb");
         modelBuilder.Entity<Ticket>().HasQueryFilter(t => t.DeletedAt == null
             && (!RestrictDepartments || DepartmentAgents.Any(a => a.DepartmentId == t.DepartmentId && a.AgentId == AccessUserId))

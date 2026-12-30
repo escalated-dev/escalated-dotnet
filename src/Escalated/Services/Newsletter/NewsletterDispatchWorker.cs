@@ -65,13 +65,39 @@ public class NewsletterDispatchWorker : BackgroundService
 
         var due = await db.Newsletters
             .Where(n => n.Status == "scheduled" && n.ScheduledAt != null && n.ScheduledAt <= now)
+            .Select(n => n.Id)
             .ToListAsync(ct);
 
-        foreach (var newsletter in due)
+        foreach (var id in due)
         {
-            await planner.PlanAsync(newsletter, ct);
+            try
+            {
+                await db.Database.CreateExecutionStrategy().ExecuteAsync(token => PlanDueAsync(db, planner, id, now, token), ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // It stays scheduled, for the next tick. The others go on.
+                _logger.LogError(ex, "Newsletter {NewsletterId} could not be planned.", id);
+                db.ChangeTracker.Clear();
+            }
         }
 
         await dispatcher.DispatchBatchAsync(ct);
+    }
+
+    /// <summary>
+    /// Claims a due newsletter and plans it in one transaction. Someone may have sent, moved or
+    /// edited it since it was read: then this does nothing.
+    /// </summary>
+    private static async Task PlanDueAsync(EscalatedDbContext db, NewsletterPlanner planner, int id, DateTime now, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await db.Newsletters.Where(n => n.Id == id && n.Status == "scheduled" && n.ScheduledAt != null && n.ScheduledAt <= now)
+                .ExecuteUpdateAsync(set => set.SetProperty(n => n.Status, "sending"), ct) == 0)
+            return;
+
+        await planner.PlanAsync(await db.Newsletters.SingleAsync(n => n.Id == id, ct), ct);
+        await transaction.CommitAsync(ct);
     }
 }
