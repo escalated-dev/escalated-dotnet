@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A scheduled newsletter that is sent by hand at the moment it falls due goes out once.
 - A scheduled newsletter that cannot be prepared no longer holds up the others.
 - A paused newsletter is no longer mailed, and two dispatch runs at the same moment no longer send
-  the same delivery twice.
+  the same delivery twice. Pausing works at once, and a sent mail stays sent when saving that fails.
 - A new newsletter that is sent at once is saved together with its deliveries, so a dispatch run in
   between can no longer mark it as sent.
 - Deleting a draft newsletter is refused when its sending has started in the meantime.

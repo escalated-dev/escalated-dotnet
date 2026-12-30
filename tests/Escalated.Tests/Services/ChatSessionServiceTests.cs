@@ -186,7 +186,7 @@ public class ChatSessionServiceTests
 
         await service.AcceptAsync(session.Id, agentId: "1");
 
-        Assert.Equal(2, failure.Commits);
+        Assert.Equal(answerLost ? 1 : 2, failure.Commits);
         var row = await db.ChatSessions.AsNoTracking().SingleAsync();
         Assert.Equal(("active", "1"), (row.Status, row.AgentId));
         Assert.Equal("1", (await db.Tickets.AsNoTracking().SingleAsync()).AssignedTo);
@@ -289,5 +289,30 @@ public class ChatSessionServiceTests
 
         var row = await db.ChatSessions.AsNoTracking().SingleAsync();
         Assert.Equal(("waiting", null), (row.Status, row.AgentId));
+    }
+
+    [Fact]
+    public async Task AcceptAsync_ACommitWithoutAnAnswerIsNotRepeatedOverNewerTicketChanges()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var plain = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(plain);
+        await using var other = new EscalatedDbContext(plain.Options);
+        lease.CreateTables(other);
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false, AnswerLost = true };
+        var afterCommit = new AfterCommit();
+        await using var db = new EscalatedDbContext(new DbContextOptionsBuilder<EscalatedDbContext>(plain.Options)
+            .AddInterceptors(afterCommit).UseRetries(failure).Options);
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        failure.Armed = true;
+        afterCommit.Then = () => other.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.Subject, "Newer"));
+
+        await service.AcceptAsync(session.Id, agentId: "1");
+
+        var ticket = await other.Tickets.AsNoTracking().SingleAsync();
+        Assert.Equal(("Newer", "1"), (ticket.Subject, ticket.AssignedTo));
     }
 }

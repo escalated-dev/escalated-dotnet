@@ -82,7 +82,11 @@ public class AdminNewsletterController : ControllerBase
 
         data.CreatedBy = UserId();
         // Saved and planned together: a dispatch run in between would find nothing to send and mark it sent.
-        var id = await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => CreateAndPlanAsync(data, token), ct);
+        // When the answer to the commit is lost, the ID tells whether it went through: never a second newsletter.
+        var id = 0;
+        await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+            async token => id = await CreateAndPlanAsync(data, token),
+            token => _db.Newsletters.AnyAsync(n => n.Id == id, token), ct);
         return NewsletterHttp.Redirect(this, $"/admin/newsletters/{id}");
     }
 
@@ -90,14 +94,12 @@ public class AdminNewsletterController : ControllerBase
     {
         // Each attempt starts afresh, from a copy: nothing of a failed one may be saved again.
         _db.ChangeTracker.Clear();
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         var entity = new NewsletterEntity();
         _db.Entry(entity).CurrentValues.SetValues(data);
         _db.Newsletters.Add(entity);
         await _db.SaveChangesAsync(ct);
         if (entity.Status == "sending")
             await _planner.PlanAsync(entity, ct);
-        await transaction.CommitAsync(ct);
         return entity.Id;
     }
 
@@ -186,20 +188,31 @@ public class AdminNewsletterController : ControllerBase
         // the dispatcher may have started sending it meanwhile. Through the execution strategy, so
         // hosts that retry transient failures can use it.
         var status = entity.Status;
-        var saved = await _db.Database.CreateExecutionStrategy()
-            .ExecuteAsync(token => SaveAndPlanAsync(newsletter, status, data, token), ct);
+        var saved = false;
+        var stamp = DateTime.UtcNow;
+        stamp = stamp.AddTicks(-(stamp.Ticks % TimeSpan.TicksPerMicrosecond)); // what every database keeps
+        string? planned = null;
+        await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+            async token =>
+            {
+                saved = await SaveAndPlanAsync(newsletter, status, data, stamp, token);
+                planned = _db.ChangeTracker.Entries<NewsletterDelivery>().Select(e => e.Entity.TrackingToken).FirstOrDefault();
+            },
+            // Whether a commit without an answer went through: by a delivery it planned, or by its time.
+            token => planned is not null
+                ? _db.NewsletterDeliveries.AnyAsync(d => d.TrackingToken == planned, token)
+                : _db.Newsletters.AnyAsync(n => n.Id == newsletter && n.UpdatedAt == stamp, token), ct);
         return saved
             ? NewsletterHttp.Redirect(this, $"/admin/newsletters/{newsletter}")
             : UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
     }
 
-    private async Task<bool> SaveAndPlanAsync(int newsletter, string status, NewsletterEntity data, CancellationToken ct)
+    private async Task<bool> SaveAndPlanAsync(int newsletter, string status, NewsletterEntity data, DateTime stamp, CancellationToken ct)
     {
         // Each attempt starts from the database: nothing of a failed one may be saved again.
         _db.ChangeTracker.Clear();
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         if (await _db.Newsletters.Where(n => n.Id == newsletter && n.Status == status)
-                .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, DateTime.UtcNow), ct) == 0)
+                .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, stamp), ct) == 0)
             return false;
 
         var entity = await FindNewsletterAsync(newsletter, ct);
@@ -213,12 +226,11 @@ public class AdminNewsletterController : ControllerBase
         entity.BodyMarkdown = data.BodyMarkdown;
         entity.Status = data.Status;
         entity.ScheduledAt = data.ScheduledAt;
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedAt = stamp;
         await _db.SaveChangesAsync(ct);
 
         if (entity.Status == "sending")
             await _planner.PlanAsync(entity, ct);
-        await transaction.CommitAsync(ct);
         return true;
     }
 

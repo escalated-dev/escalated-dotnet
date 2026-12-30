@@ -206,6 +206,59 @@ public class NewsletterDispatcherTests
         Assert.Single(sender.SentDeliveryIds);
     }
 
+    private sealed class CallbackSender : INewsletterEmailSender
+    {
+        public int Sent { get; private set; }
+
+        public required Func<Task> Then { get; init; }
+
+        public Task SendAsync(NewsletterDelivery delivery, string html, CancellationToken ct = default)
+        {
+            Sent++;
+            return Then();
+        }
+    }
+
+    [Fact]
+    public async Task DispatchBatchAsync_StopsWhenTheNewsletterIsPausedDuringTheRun()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await SeedPendingDeliveriesAsync(db, count: 3);
+        var sender = new CallbackSender { Then = () => db.Newsletters.ExecuteUpdateAsync(s => s.SetProperty(n => n.Status, "paused")) };
+
+        await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), sender).DispatchBatchAsync();
+
+        Assert.Equal(1, sender.Sent);
+        Assert.Equal(2, await db.NewsletterDeliveries.CountAsync(d => d.Status == "pending"));
+    }
+
+    [Fact]
+    public async Task DispatchBatchAsync_AMailThatIsOutIsNotSentAgainWhenSavingFails()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await SeedPendingDeliveriesAsync(db, count: 1);
+        var fail = false;
+        db.SavingChanges += (_, _) =>
+        {
+            if (!fail) return;
+            fail = false;
+            throw new IOException("connection lost");
+        };
+        var sender = new CallbackSender
+        {
+            Then = () =>
+            {
+                fail = true;
+                return Task.CompletedTask;
+            },
+        };
+
+        await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), sender).DispatchBatchAsync();
+
+        Assert.Equal(1, sender.Sent);
+        Assert.Equal("sent", (await db.NewsletterDeliveries.AsNoTracking().SingleAsync()).Status);
+    }
+
     private static async Task SeedPendingDeliveriesAsync(EscalatedDbContext db, int count)
     {
         var list = new NewsletterList { Name = "Bulk", Kind = "static" };

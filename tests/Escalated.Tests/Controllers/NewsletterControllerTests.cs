@@ -295,4 +295,21 @@ public class NewsletterControllerTests
         db.RolePermissions.Add(new RolePermission { RoleId = role.Id, PermissionId = permission.Id });
         await db.SaveChangesAsync();
     }
+
+    [Fact]
+    public async Task Click_OnAnOldLinkWhoseThemeIsGoneShowsTheUnavailablePage()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var token = await SeedDeliveryAsync(db);
+        var renderer = new NewsletterRenderer(new NewsletterRendererOptions
+        {
+            BaseUrl = "http://localhost",
+            ThemesDir = Path.Combine(Path.GetTempPath(), "gone-" + Guid.NewGuid().ToString("N")),
+        });
+        var url = Convert.ToBase64String(Encoding.UTF8.GetBytes("https://example.com/")).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+        var page = Assert.IsType<ContentResult>(await CreatePublicController(db, CreateTracker(db), renderer).Click(token, url, CancellationToken.None, null));
+
+        Assert.Equal(404, page.StatusCode);
+    }
 }

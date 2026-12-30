@@ -131,14 +131,13 @@ public class ChatSessionService
         if (_access is not null && !await _access.AgentCanViewAsync(agentId, session.TicketId, ct)) throw new TicketAccessDeniedException();
 
         // Two agents may both have read it as waiting: only the one whose update still finds it so gets
-        // the chat. The ticket is assigned with it or not at all. Through the execution strategy, so
-        // hosts that retry transient failures can use it.
-        // In whole microseconds, which every database keeps: a second attempt knows its claim by it.
+        // the chat. The ticket is assigned with it or not at all.
+        // In whole microseconds, which every database keeps: a commit without an answer is known by it.
         var now = DateTime.UtcNow;
         now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
         try
         {
-            await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => ClaimAsync(session, agentId, now, token), ct);
+            await ClaimAsync(session, agentId, now, ct);
         }
         catch
         {
@@ -161,9 +160,10 @@ public class ChatSessionService
     {
         if (_db.Database.CurrentTransaction is not { } outer)
         {
-            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-            await AssignAsync(session, agentId, now, ct);
-            await transaction.CommitAsync(ct);
+            // Through the execution strategy, so hosts that retry transient failures can use it.
+            await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+                token => AssignAsync(session, agentId, now, token),
+                token => _db.ChatSessions.AnyAsync(s => s.Id == session.Id && s.Status == "active" && s.AgentId == agentId && s.AcceptedAt == now, token), ct);
             return;
         }
 
@@ -183,9 +183,7 @@ public class ChatSessionService
 
     private async Task AssignAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
     {
-        // Or claimed already by an earlier attempt, whose commit went through without an answer.
-        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id
-                && (s.Status == "waiting" || (s.Status == "active" && s.AgentId == agentId && s.AcceptedAt == now)))
+        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id && s.Status == "waiting")
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, "active")
                 .SetProperty(c => c.AgentId, agentId)

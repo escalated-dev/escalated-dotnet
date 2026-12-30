@@ -46,37 +46,28 @@ public class NewsletterDispatcher
 
         var batchSize = Math.Max(1, _options.Value.Newsletters.BatchSize);
         var rateLimit = Math.Max(1, _options.Value.Newsletters.RateLimitPerMinute);
-        var minuteKey = $"escalated:newsletters:sent:{_clock.UtcNow:yyyyMMddHHmm}";
-        var sentThisMinute = _rateLimit.Get(minuteKey);
-        var allowance = Math.Max(0, rateLimit - sentThisMinute);
-
-        if (allowance > 0)
+        for (var i = 0; i < batchSize; i++)
         {
-            var claimLimit = Math.Min(batchSize, allowance);
             var now = _clock.UtcNow;
-            // Not those of a paused newsletter.
+            var minuteKey = $"escalated:newsletters:sent:{now:yyyyMMddHHmm}";
+            var sentThisMinute = _rateLimit.Get(minuteKey);
+            if (sentThisMinute >= rateLimit) break;
+
+            // Claimed one at a time, right before it is sent: a pause works at once, and no other run
+            // takes a delivery back that waits for its turn here.
             var pending = _db.NewsletterDeliveries.Where(d => d.Status == "pending" && d.Newsletter!.Status == "sending"
                 && (d.NextAttemptAt == null || d.NextAttemptAt <= now));
+            var id = await pending.OrderBy(d => d.Id).Select(d => (long?)d.Id).FirstOrDefaultAsync(ct);
+            if (id is null) break;
 
-            // Another run may have read the same ones: only the run whose update still finds a delivery sends it.
-            var claimed = new List<long>();
-            foreach (var id in await pending.OrderBy(d => d.Id).Take(claimLimit).Select(d => d.Id).ToListAsync(ct))
-            {
-                if (await pending.Where(d => d.Id == id).ExecuteUpdateAsync(set => set
-                        .SetProperty(d => d.Status, "queued")
-                        .SetProperty(d => d.ClaimedAt, now), ct) > 0)
-                    claimed.Add(id);
-            }
+            // Another run may have read the same one: only the run whose update still finds it sends it.
+            if (await pending.Where(d => d.Id == id).ExecuteUpdateAsync(set => set
+                    .SetProperty(d => d.Status, "queued")
+                    .SetProperty(d => d.ClaimedAt, now), ct) == 0)
+                continue;
 
-            if (claimed.Count > 0)
-            {
-                _rateLimit.Put(minuteKey, sentThisMinute + claimed.Count, now.AddMinutes(2));
-
-                foreach (var id in claimed)
-                {
-                    await DispatchOneAsync(id, ct);
-                }
-            }
+            _rateLimit.Put(minuteKey, sentThisMinute + 1, now.AddMinutes(2));
+            await DispatchOneAsync(id.Value, ct);
         }
 
         await FinalizeCompletedNewslettersAsync(ct);
@@ -100,14 +91,6 @@ public class NewsletterDispatcher
         {
             var html = _renderer.Render(delivery, delivery.Newsletter, delivery.Contact, delivery.Newsletter.Template);
             await _sender.SendAsync(delivery, html, ct);
-
-            delivery.Status = "sent";
-            delivery.SentAt = _clock.UtcNow;
-            delivery.ClaimedAt = null;
-            delivery.NextAttemptAt = null;
-            delivery.Newsletter.SummarySent++;
-            delivery.Newsletter.UpdatedAt = _clock.UtcNow;
-            await _db.SaveChangesAsync(ct);
         }
         catch (Exception ex)
         {
@@ -129,6 +112,30 @@ public class NewsletterDispatcher
             }
 
             await _db.SaveChangesAsync(ct);
+            return;
+        }
+
+        // The mail is out. Whatever happens now, also a shutdown, it is not to be sent again.
+        var sentAt = _clock.UtcNow;
+        try
+        {
+            delivery.Status = "sent";
+            delivery.SentAt = sentAt;
+            delivery.ClaimedAt = null;
+            delivery.NextAttemptAt = null;
+            delivery.Newsletter.SummarySent++;
+            delivery.Newsletter.UpdatedAt = sentAt;
+            await _db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Newsletter delivery {DeliveryId} was sent, but saving that failed. Trying once more.", deliveryId);
+            _db.ChangeTracker.Clear();
+            await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId).ExecuteUpdateAsync(set => set
+                .SetProperty(d => d.Status, "sent")
+                .SetProperty(d => d.SentAt, sentAt)
+                .SetProperty(d => d.ClaimedAt, (DateTime?)null)
+                .SetProperty(d => d.NextAttemptAt, (DateTime?)null), CancellationToken.None);
         }
     }
 

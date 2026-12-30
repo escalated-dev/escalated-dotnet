@@ -450,10 +450,12 @@ public class RolesPermissionsTests
         Assert.True(current.IsSuccessStatusCode);
     }
 
-    [Fact]
-    public async Task ANewsletterUpdateIsTriedAgainAfterATransientFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewsletterUpdateIsTriedAgainAfterATransientFailure(bool answerLost)
     {
-        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false, AnswerLost = answerLost };
         await using var host = await EscalatedTestHost.StartAsync(
             options =>
             {
@@ -491,7 +493,7 @@ public class RolesPermissionsTests
         using var response = await admin.PutAsJsonAsync($"/admin/newsletters/{id}",
             new { subject = "After", from_email = "news@example.com", target_list_id = list, status = "sending" });
 
-        Assert.Equal(2, failure.Commits);
+        Assert.Equal(answerLost ? 1 : 2, failure.Commits);
         var saved = await host.QueryAsync(db => db.Newsletters.SingleAsync());
         Assert.Equal(("After", "sending", 1), (saved.Subject, saved.Status, saved.SummaryTotal));
         Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
@@ -595,10 +597,12 @@ public class RolesPermissionsTests
         Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.Select(d => (int)d.AttemptCount).SingleAsync()));
     }
 
-    [Fact]
-    public async Task ANewNewsletterIsSavedAndPlannedTogetherOrNotAtAll()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewNewsletterIsSavedAndPlannedTogetherOrNotAtAll(bool answerLost)
     {
-        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false, AnswerLost = answerLost };
         await using var host = await EscalatedTestHost.StartAsync(
             options =>
             {
@@ -638,7 +642,7 @@ public class RolesPermissionsTests
         failure.Armed = true;
         using var response = await SendNowAsync(good);
 
-        Assert.Equal(2, failure.Commits);
+        Assert.Equal(answerLost ? 1 : 2, failure.Commits);
         var saved = await host.QueryAsync(db => db.Newsletters.SingleAsync());
         Assert.Equal(("News", "sending", 1, "1"), (saved.Subject, saved.Status, saved.SummaryTotal, saved.CreatedBy));
         Assert.Contains($"/admin/newsletters/{saved.Id}\"", await response.Content.ReadAsStringAsync());

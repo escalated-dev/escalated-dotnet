@@ -93,7 +93,7 @@ internal static class NewsletterTestHelpers
             db,
             CreateRenderer(),
             sender,
-            rateLimit ?? new MemoryNewsletterRateLimitStore(),
+            rateLimit ?? new TestNewsletterRateLimitStore(),
             clock,
             NewsletterOptions(configure),
             NullLogger<NewsletterDispatcher>.Instance);

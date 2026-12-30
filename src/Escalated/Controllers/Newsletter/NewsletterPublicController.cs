@@ -81,8 +81,16 @@ public class NewsletterPublicController : ControllerBase
     private async Task<bool> NewsletterContainsAsync(string token, string destination, CancellationToken ct)
     {
         var delivery = await DeliveryWithNewsletterAsync(token, ct);
-        return delivery?.Newsletter is not null && delivery.Contact is not null
-            && _renderer.ContainsLink(destination, delivery, delivery.Newsletter, delivery.Contact, delivery.Newsletter.Template);
+        try
+        {
+            return delivery?.Newsletter is not null && delivery.Contact is not null
+                && _renderer.ContainsLink(destination, delivery, delivery.Newsletter, delivery.Contact, delivery.Newsletter.Template);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Its theme is gone, so nobody can tell any more.
+            return false;
+        }
     }
 
     private Task<NewsletterDelivery?> DeliveryWithNewsletterAsync(string token, CancellationToken ct) =>
