@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-30
+
 ### Changed
 
 - **Dependencies:** MailKit 5.2.1 and Microsoft.IdentityModel.JsonWebTokens 8.26.0.
