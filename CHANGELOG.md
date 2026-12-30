@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.21] - 2026-12-30
+
 ### Security
 
 - The customer ticket API (`support/tickets`: list, show, create, reply, close, reopen) returns

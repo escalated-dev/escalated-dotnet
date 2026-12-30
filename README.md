@@ -163,11 +163,11 @@
 The shared agent and admin pages require `@escalated-dev/escalated` 0.12.16 or later.
 
 ```bash
-# Not on NuGet yet: build the v0.2.20 release tag into a local package folder.
-git clone --branch v0.2.20 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
+# Not on NuGet yet: build the v0.2.21 release tag into a local package folder.
+git clone --branch v0.2.21 --depth 1 https://github.com/escalated-dev/escalated-dotnet.git
 dotnet pack escalated-dotnet/src/Escalated -c Release -o ./packages
 # Map Escalated to ./packages in nuget.config (see the getting started guide), then:
-dotnet add package Escalated --version 0.2.20
+dotnet add package Escalated --version 0.2.21
 dotnet ef database update --context EscalatedDbContext
 ```
 
