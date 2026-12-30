@@ -81,11 +81,24 @@ public class AdminNewsletterController : ControllerBase
         }
 
         data.CreatedBy = UserId();
-        _db.Newsletters.Add(data);
+        // Saved and planned together: a dispatch run in between would find nothing to send and mark it sent.
+        var id = await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => CreateAndPlanAsync(data, token), ct);
+        return NewsletterHttp.Redirect(this, $"/admin/newsletters/{id}");
+    }
+
+    private async Task<int> CreateAndPlanAsync(NewsletterEntity data, CancellationToken ct)
+    {
+        // Each attempt starts afresh, from a copy: nothing of a failed one may be saved again.
+        _db.ChangeTracker.Clear();
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var entity = new NewsletterEntity();
+        _db.Entry(entity).CurrentValues.SetValues(data);
+        _db.Newsletters.Add(entity);
         await _db.SaveChangesAsync(ct);
-        if (data.Status == "sending")
-            await _planner.PlanAsync(data, ct);
-        return NewsletterHttp.Redirect(this, $"/admin/newsletters/{data.Id}");
+        if (entity.Status == "sending")
+            await _planner.PlanAsync(entity, ct);
+        await transaction.CommitAsync(ct);
+        return entity.Id;
     }
 
     [HttpPost("preview")]
@@ -214,9 +227,9 @@ public class AdminNewsletterController : ControllerBase
     {
         await _permissions.RequireAsync(HttpContext, "newsletters.manage", ct);
         var entity = await FindNewsletterAsync(newsletter, ct);
-        if (entity.Status != "draft") return UnprocessableEntity("Only drafts can be deleted");
-        _db.Newsletters.Remove(entity);
-        await _db.SaveChangesAsync(ct);
+        // Asked in the delete itself: sending may start after it was read.
+        if (await _db.Newsletters.Where(n => n.Id == entity.Id && n.Status == "draft").ExecuteDeleteAsync(ct) == 0)
+            return UnprocessableEntity("Only drafts can be deleted");
         return NewsletterHttp.Redirect(this, "/admin/newsletters");
     }
 

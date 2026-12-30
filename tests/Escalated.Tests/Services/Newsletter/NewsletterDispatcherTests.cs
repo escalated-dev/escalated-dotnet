@@ -1,8 +1,10 @@
+using System.Data.Common;
 using Escalated.Data;
 using Escalated.Models;
 using Escalated.Models.Newsletter;
 using Escalated.Services.Newsletter;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 using NewsletterEntity = Escalated.Models.Newsletter.Newsletter;
 
@@ -130,6 +132,77 @@ public class NewsletterDispatcherTests
         var delivery = await db.NewsletterDeliveries.SingleAsync();
         Assert.Equal("sent", delivery.Status);
         Assert.Null(delivery.ClaimedAt);
+        Assert.Single(sender.SentDeliveryIds);
+    }
+
+    [Fact]
+    public async Task DispatchBatchAsync_SendsNothingOfAPausedNewsletter()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var sender = new RecordingNewsletterEmailSender();
+        var (newsletter, _, _) = await NewsletterTestHelpers.SeedNewsletterGraphAsync(db);
+        newsletter.Status = "paused";
+        await db.SaveChangesAsync();
+
+        await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), sender).DispatchBatchAsync();
+
+        Assert.Empty(sender.SentDeliveryIds);
+        Assert.Equal("pending", (await db.NewsletterDeliveries.AsNoTracking().SingleAsync()).Status);
+    }
+
+    /// <summary>Runs something once, after the pending deliveries were read and before they are claimed.</summary>
+    private sealed class BeforeClaim : DbCommandInterceptor
+    {
+        private bool _read;
+
+        public Func<Task>? Then { get; set; }
+
+        private async Task SeeAsync(DbCommand command)
+        {
+            if (!command.CommandText.Contains("newsletter_deliveries", StringComparison.Ordinal)) return;
+            if (!command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal))
+            {
+                _read = true;
+                return;
+            }
+
+            if (!_read || Then is not { } then) return;
+            Then = null;
+            await then();
+        }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken ct = default)
+        {
+            await SeeAsync(command);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            await SeeAsync(command);
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task DispatchBatchAsync_TwoRunsAtOnceSendADeliveryOnce()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var plain = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(plain);
+        await using var other = new EscalatedDbContext(plain.Options);
+        lease.CreateTables(other);
+        await NewsletterTestHelpers.SeedNewsletterGraphAsync(other);
+        var clock = new FakeNewsletterClock(DateTime.UtcNow);
+        var sender = new RecordingNewsletterEmailSender();
+        var race = new BeforeClaim { Then = () => NewsletterTestHelpers.CreateDispatcher(other, clock, sender).DispatchBatchAsync() };
+        await using var db = new EscalatedDbContext(new DbContextOptionsBuilder<EscalatedDbContext>(plain.Options).AddInterceptors(race).Options);
+
+        await NewsletterTestHelpers.CreateDispatcher(db, clock, sender).DispatchBatchAsync();
+
+        Assert.Null(race.Then);
         Assert.Single(sender.SentDeliveryIds);
     }
 

@@ -559,4 +559,161 @@ public class RolesPermissionsTests
 
         Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
     }
+
+    [Fact]
+    public async Task ANewsletterThatCannotBePlannedDoesNotHoldUpTheOthers()
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options => options.EnableNewsletters = true);
+        await host.SeedAsync(async db =>
+        {
+            var broken = new Escalated.Models.Newsletter.NewsletterList { Name = "Broken", Kind = "dynamic", FilterJson = "[]" };
+            var good = new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" };
+            var contact = new Contact { Email = "reader@example.com" };
+            db.AddRange(broken, good, contact);
+            await db.SaveChangesAsync();
+            db.Add(new Escalated.Models.Newsletter.NewsletterListMember { ListId = good.Id, ContactId = contact.Id });
+            foreach (var list in new[] { broken, good })
+            {
+                db.Add(new Escalated.Models.Newsletter.Newsletter
+                {
+                    Subject = list.Name,
+                    FromEmail = "news@example.com",
+                    TargetListId = list.Id,
+                    BodyMarkdown = "Hi",
+                    Status = "scheduled",
+                    ScheduledAt = DateTime.UtcNow.AddMinutes(-1),
+                });
+                await db.SaveChangesAsync();
+            }
+        });
+
+        await new Escalated.Services.Newsletter.NewsletterDispatchWorker(host.Services,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Escalated.Services.Newsletter.NewsletterDispatchWorker>.Instance).TickAsync();
+
+        Assert.Equal("scheduled", await host.QueryAsync(db => db.Newsletters.Where(n => n.Subject == "Broken").Select(n => n.Status).SingleAsync()));
+        // Dispatched too. No mail server here, so the attempt fails and is counted.
+        Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.Select(d => (int)d.AttemptCount).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task ANewNewsletterIsSavedAndPlannedTogetherOrNotAtAll()
+    {
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        await using var host = await EscalatedTestHost.StartAsync(
+            options =>
+            {
+                options.EnableNewsletters = true;
+                options.Newsletters.DefaultFrom = "news@example.com";
+            },
+            services =>
+            {
+                var options = services.Last(d => d.ServiceType == typeof(DbContextOptions<EscalatedDbContext>)).ImplementationFactory!;
+                services.AddScoped(sp => new DbContextOptionsBuilder<EscalatedDbContext>((DbContextOptions<EscalatedDbContext>)options(sp))
+                    .UseRetries(failure).Options);
+            });
+        var admin = await StaffAsync(host, "1", admin: true);
+        var (good, broken) = (0, 0);
+        await host.SeedAsync(async db =>
+        {
+            var lists = new[]
+            {
+                new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" },
+                new Escalated.Models.Newsletter.NewsletterList { Name = "Broken", Kind = "dynamic", FilterJson = "[]" },
+            };
+            var contact = new Contact { Email = "reader@example.com" };
+            db.AddRange(lists);
+            db.Add(contact);
+            await db.SaveChangesAsync();
+            db.Add(new Escalated.Models.Newsletter.NewsletterListMember { ListId = lists[0].Id, ContactId = contact.Id });
+            await db.SaveChangesAsync();
+            (good, broken) = (lists[0].Id, lists[1].Id);
+        });
+        Task<HttpResponseMessage> SendNowAsync(int list) => admin.PostAsJsonAsync("/admin/newsletters",
+            new { subject = "News", from_email = "news@example.com", target_list_id = list, status = "sending" });
+
+        // Its deliveries cannot be planned.
+        await Assert.ThrowsAnyAsync<Exception>(() => SendNowAsync(broken));
+        Assert.Equal(0, await host.QueryAsync(db => db.Newsletters.CountAsync()));
+
+        failure.Armed = true;
+        using var response = await SendNowAsync(good);
+
+        Assert.Equal(2, failure.Commits);
+        var saved = await host.QueryAsync(db => db.Newsletters.SingleAsync());
+        Assert.Equal(("News", "sending", 1, "1"), (saved.Subject, saved.Status, saved.SummaryTotal, saved.CreatedBy));
+        Assert.Contains($"/admin/newsletters/{saved.Id}\"", await response.Content.ReadAsStringAsync());
+        Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
+    }
+
+    /// <summary>Runs something once, before the next DELETE.</summary>
+    private sealed class BeforeDelete : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public Func<Task>? Then { get; set; }
+
+        private async Task SeeAsync(System.Data.Common.DbCommand command)
+        {
+            if (Then is not { } then || !command.CommandText.StartsWith("DELETE", StringComparison.Ordinal)) return;
+            Then = null;
+            await then();
+        }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken ct = default)
+        {
+            await SeeAsync(command);
+            return result;
+        }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            await SeeAsync(command);
+            return result;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADraftNewsletterIsDeleted_ButNotOnceItsSendingStarted(bool sentMeanwhile)
+    {
+        var race = new BeforeDelete();
+        await using var host = await EscalatedTestHost.StartAsync(options => options.EnableNewsletters = true, services =>
+        {
+            var options = services.Last(d => d.ServiceType == typeof(DbContextOptions<EscalatedDbContext>)).ImplementationFactory!;
+            services.AddScoped(sp => new DbContextOptionsBuilder<EscalatedDbContext>((DbContextOptions<EscalatedDbContext>)options(sp))
+                .AddInterceptors(race).Options);
+        });
+        var admin = await StaffAsync(host, "1", admin: true);
+        var id = 0;
+        await host.SeedAsync(async db =>
+        {
+            var list = new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" };
+            db.Add(list);
+            await db.SaveChangesAsync();
+            var newsletter = new Escalated.Models.Newsletter.Newsletter
+            {
+                Subject = "News",
+                FromEmail = "news@example.com",
+                TargetListId = list.Id,
+                BodyMarkdown = "Hi",
+                Status = "draft",
+            };
+            db.Add(newsletter);
+            await db.SaveChangesAsync();
+            id = newsletter.Id;
+        });
+        if (sentMeanwhile)
+        {
+            race.Then = () => host.SeedAsync(db => db.Newsletters.ExecuteUpdateAsync(set => set.SetProperty(n => n.Status, "sending")));
+        }
+
+        using var response = await admin.DeleteAsync($"/admin/newsletters/{id}");
+
+        Assert.Null(race.Then);
+        Assert.Equal(sentMeanwhile ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(sentMeanwhile ? 1 : 0, await host.QueryAsync(db => db.Newsletters.CountAsync()));
+    }
 }

@@ -54,26 +54,27 @@ public class NewsletterDispatcher
         {
             var claimLimit = Math.Min(batchSize, allowance);
             var now = _clock.UtcNow;
-            var pending = await _db.NewsletterDeliveries
-                .Where(d => d.Status == "pending" && (d.NextAttemptAt == null || d.NextAttemptAt <= now))
-                .OrderBy(d => d.Id)
-                .Take(claimLimit)
-                .ToListAsync(ct);
+            // Not those of a paused newsletter.
+            var pending = _db.NewsletterDeliveries.Where(d => d.Status == "pending" && d.Newsletter!.Status == "sending"
+                && (d.NextAttemptAt == null || d.NextAttemptAt <= now));
 
-            if (pending.Count > 0)
+            // Another run may have read the same ones: only the run whose update still finds a delivery sends it.
+            var claimed = new List<long>();
+            foreach (var id in await pending.OrderBy(d => d.Id).Take(claimLimit).Select(d => d.Id).ToListAsync(ct))
             {
-                foreach (var delivery in pending)
-                {
-                    delivery.Status = "queued";
-                    delivery.ClaimedAt = now;
-                }
+                if (await pending.Where(d => d.Id == id).ExecuteUpdateAsync(set => set
+                        .SetProperty(d => d.Status, "queued")
+                        .SetProperty(d => d.ClaimedAt, now), ct) > 0)
+                    claimed.Add(id);
+            }
 
-                await _db.SaveChangesAsync(ct);
-                _rateLimit.Put(minuteKey, sentThisMinute + pending.Count, now.AddMinutes(2));
+            if (claimed.Count > 0)
+            {
+                _rateLimit.Put(minuteKey, sentThisMinute + claimed.Count, now.AddMinutes(2));
 
-                foreach (var delivery in pending)
+                foreach (var id in claimed)
                 {
-                    await DispatchOneAsync(delivery.Id, ct);
+                    await DispatchOneAsync(id, ct);
                 }
             }
         }
@@ -91,6 +92,9 @@ public class NewsletterDispatcher
 
         if (delivery?.Newsletter is null || delivery.Contact is null)
             return;
+
+        // The context may still hold it as it was before the claim.
+        await _db.Entry(delivery).ReloadAsync(ct);
 
         try
         {
@@ -131,18 +135,11 @@ public class NewsletterDispatcher
     private async Task ReclaimStuckRowsAsync(CancellationToken ct)
     {
         var cutoff = _clock.UtcNow.AddMinutes(-Math.Max(1, _options.Value.Newsletters.ClaimTimeoutMinutes));
-        var stuck = await _db.NewsletterDeliveries
+        await _db.NewsletterDeliveries
             .Where(d => d.Status == "queued" && d.ClaimedAt != null && d.ClaimedAt < cutoff)
-            .ToListAsync(ct);
-
-        foreach (var delivery in stuck)
-        {
-            delivery.Status = "pending";
-            delivery.ClaimedAt = null;
-        }
-
-        if (stuck.Count > 0)
-            await _db.SaveChangesAsync(ct);
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(d => d.Status, "pending")
+                .SetProperty(d => d.ClaimedAt, (DateTime?)null), ct);
     }
 
     private async Task FinalizeCompletedNewslettersAsync(CancellationToken ct)

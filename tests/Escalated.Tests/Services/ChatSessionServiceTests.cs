@@ -167,11 +167,13 @@ public class ChatSessionServiceTests
         Assert.Equal(("waiting", null), (row.Status, row.AgentId));
     }
 
-    [Fact]
-    public async Task AcceptAsync_IsTriedAgainAfterATransientFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_IsTriedAgainAfterATransientFailure(bool answerLost)
     {
         using var lease = TestDatabase.LeaseDatabase();
-        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false, AnswerLost = answerLost };
         var options = new DbContextOptionsBuilder<EscalatedDbContext>();
         lease.Configure(options);
         await using var db = new EscalatedDbContext(options.UseRetries(failure).Options);
@@ -267,5 +269,25 @@ public class ChatSessionServiceTests
             if (Then is not null && ++_started == 2) await Then();
             return result;
         }
+    }
+
+    [Fact]
+    public async Task AcceptAsync_AFailureLeavesNothingInTheCallersTransaction()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        db.SavingChanges += (_, _) => throw new IOException("disk full");
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await Assert.ThrowsAsync<IOException>(() => service.AcceptAsync(session.Id, agentId: "1"));
+            await transaction.CommitAsync();
+        }
+
+        var row = await db.ChatSessions.AsNoTracking().SingleAsync();
+        Assert.Equal(("waiting", null), (row.Status, row.AgentId));
     }
 }

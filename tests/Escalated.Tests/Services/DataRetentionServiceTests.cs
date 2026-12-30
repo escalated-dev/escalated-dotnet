@@ -420,4 +420,21 @@ public class DataRetentionServiceTests
         Assert.True(await new LocalFileAttachmentStorage(Path.GetPathRoot(file)!).DeleteAsync(file));
         Assert.False(File.Exists(file));
     }
+
+    [Fact]
+    public async Task AFileIsKeptWhileAnotherAttachmentUsesItByAnotherCaseBeyondAscii()
+    {
+        await using var db = TestHelpers.CreateDb();
+        await new SettingsService(db).SetAsync("retention_attachments", "1_year");
+        Attachment Row(string path, DateTime created) =>
+            new() { AttachableType = "ticket", AttachableId = 1, Filename = "f", Path = path, CreatedAt = created };
+        db.Attachments.AddRange(Row("100%_r\u00e9sum\u00e9.pdf", Now.AddYears(-2)), Row("100%_R\u00c9SUM\u00c9.pdf", Now),
+            Row("\u00e4_own.pdf", Now.AddYears(-2)), Row("\u00c4xown.pdf", Now));
+        await db.SaveChangesAsync();
+        var storage = new FailingOnce { Fail = false, PathComparison = StringComparison.OrdinalIgnoreCase };
+
+        await new DataRetentionService(db, new SettingsService(db), storage).PurgeExpiredAsync(now: Now);
+
+        Assert.Equal(new[] { "\u00e4_own.pdf" }, storage.Deleted);
+    }
 }

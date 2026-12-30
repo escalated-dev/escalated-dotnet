@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Services.Email.Inbound;
@@ -192,10 +193,15 @@ public class DataRetentionService
             var files = batch.Where(a => disk is not null && a.Disk == disk && a.Path.Length > 0).GroupBy(a => a.Path, comparer).ToList();
             var paths = files.SelectMany(f => f.Select(a => a.Path)).Distinct().ToList();
             var lowered = exact ? new List<string>() : paths.Select(p => p.ToLowerInvariant()).Distinct().ToList();
+            // Databases disagree on the case of letters beyond ASCII, so there any text matches: the
+            // comparer below decides.
+            var patterns = exact ? new List<string>() : lowered.Where(p => !System.Text.Ascii.IsValid(p))
+                .Select(p => Regex.Replace(Regex.Replace(p, @"[!%_\[]", "!$0"), @"[^\x00-\x7F]+", "%")).ToList();
             var stored = _db.Attachments.IgnoreQueryFilters().AsNoTracking().Where(a => a.Disk == disk);
             stored = exact
                 ? stored.Where(a => paths.Contains(a.Path))
-                : stored.Where(a => paths.Contains(a.Path) || lowered.Contains(a.Path.ToLower()));
+                : stored.Where(a => paths.Contains(a.Path) || lowered.Contains(a.Path.ToLower())
+                    || patterns.Any(p => EF.Functions.Like(a.Path.ToLower(), p, "!")));
             var users = paths.Count == 0 ? null
                 : (await stored.Select(a => new { a.Id, a.Path }).ToListAsync(ct)).ToLookup(a => a.Path, comparer);
 

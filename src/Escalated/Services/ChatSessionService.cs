@@ -133,9 +133,12 @@ public class ChatSessionService
         // Two agents may both have read it as waiting: only the one whose update still finds it so gets
         // the chat. The ticket is assigned with it or not at all. Through the execution strategy, so
         // hosts that retry transient failures can use it.
+        // In whole microseconds, which every database keeps: a second attempt knows its claim by it.
+        var now = DateTime.UtcNow;
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
         try
         {
-            await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => ClaimAsync(session, agentId, token), ct);
+            await _db.Database.CreateExecutionStrategy().ExecuteAsync(token => ClaimAsync(session, agentId, now, token), ct);
         }
         catch
         {
@@ -154,11 +157,35 @@ public class ChatSessionService
         return session;
     }
 
-    private async Task ClaimAsync(ChatSession session, string agentId, CancellationToken ct)
+    private async Task ClaimAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
     {
-        await using var transaction = _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
-        var now = DateTime.UtcNow;
-        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id && s.Status == "waiting")
+        if (_db.Database.CurrentTransaction is not { } outer)
+        {
+            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+            await AssignAsync(session, agentId, now, ct);
+            await transaction.CommitAsync(ct);
+            return;
+        }
+
+        // The caller may commit its transaction although this failed.
+        const string savepoint = "escalated_chat_accept";
+        await outer.CreateSavepointAsync(savepoint, ct);
+        try
+        {
+            await AssignAsync(session, agentId, now, ct);
+        }
+        catch
+        {
+            await outer.RollbackToSavepointAsync(savepoint, CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task AssignAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
+    {
+        // Or claimed already by an earlier attempt, whose commit went through without an answer.
+        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id
+                && (s.Status == "waiting" || (s.Status == "active" && s.AgentId == agentId && s.AcceptedAt == now)))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, "active")
                 .SetProperty(c => c.AgentId, agentId)
@@ -180,7 +207,6 @@ public class ChatSessionService
         // is read before it, so the event tells what this agent accepted and not what came after.
         await _db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
         await _db.Entry(session).ReloadAsync(ct);
-        if (transaction is not null) await transaction.CommitAsync(ct);
     }
 
     /// <summary>

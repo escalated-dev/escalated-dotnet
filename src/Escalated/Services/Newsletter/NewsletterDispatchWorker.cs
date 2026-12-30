@@ -70,7 +70,16 @@ public class NewsletterDispatchWorker : BackgroundService
 
         foreach (var id in due)
         {
-            await db.Database.CreateExecutionStrategy().ExecuteAsync(token => PlanDueAsync(db, planner, id, now, token), ct);
+            try
+            {
+                await db.Database.CreateExecutionStrategy().ExecuteAsync(token => PlanDueAsync(db, planner, id, now, token), ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // It stays scheduled, for the next tick. The others go on.
+                _logger.LogError(ex, "Newsletter {NewsletterId} could not be planned.", id);
+                db.ChangeTracker.Clear();
+            }
         }
 
         await dispatcher.DispatchBatchAsync(ct);

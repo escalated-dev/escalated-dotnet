@@ -21,9 +21,15 @@ internal static class RetryingDatabase
         public bool Armed { get; set; } = true;
         public int Commits { get; private set; }
 
+        /// <summary>The commit goes through and only its answer is lost.</summary>
+        public bool AnswerLost { get; init; }
+
         public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
             TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default) =>
-            Armed && ++Commits == 1 ? throw new TransientFailure() : ValueTask.FromResult(result);
+            Armed && ++Commits == 1 && !AnswerLost ? throw new TransientFailure() : ValueTask.FromResult(result);
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default) =>
+            Armed && Commits == 1 && AnswerLost ? throw new TransientFailure() : Task.CompletedTask;
     }
 
     private sealed class RetryOnceFactory : IExecutionStrategyFactory
