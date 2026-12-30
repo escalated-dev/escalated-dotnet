@@ -649,6 +649,51 @@ public class RolesPermissionsTests
         Assert.Equal(1, await host.QueryAsync(db => db.NewsletterDeliveries.CountAsync()));
     }
 
+    [Fact]
+    public async Task ANewsletterIsSavedInsideATransactionTheHostOpened()
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options =>
+        {
+            options.EnableNewsletters = true;
+            options.Newsletters.DefaultFrom = "news@example.com";
+        }, configureApp: app => app.Use(async (context, next) =>
+        {
+            var db = context.RequestServices.GetRequiredService<EscalatedDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await next();
+            await transaction.CommitAsync();
+        }));
+        var admin = await StaffAsync(host, "1", admin: true);
+        var list = new Escalated.Models.Newsletter.NewsletterList { Name = "All", Kind = "static" };
+        await host.SeedAsync(async db =>
+        {
+            db.Add(list);
+            await db.SaveChangesAsync();
+        });
+        object Body(string subject) => new { subject, from_email = "news@example.com", target_list_id = list.Id, body_markdown = "Hi", status = "draft" };
+
+        using var stored = await admin.PostAsJsonAsync("/admin/newsletters", Body("First"));
+        var id = await host.QueryAsync(db => db.Newsletters.Where(n => n.Subject == "First").Select(n => n.Id).SingleAsync());
+        using var updated = await admin.PutAsJsonAsync($"/admin/newsletters/{id}", Body("Second"));
+
+        Assert.True((int)updated.StatusCode < 400);
+        Assert.Equal("Second", (await host.QueryAsync(db => db.Newsletters.SingleAsync())).Subject);
+    }
+
+    [Fact]
+    public void ABulkRequestWithManyRepeatedFieldsIsCheckedOnce()
+    {
+        var required = typeof(RoutePermissions).GetMethod("Required", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var input = Enumerable.Range(0, 2000).SelectMany(_ => new KeyValuePair<string, string?>[] { new("action", "status"), new("value", "closed") }).ToList();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var slugs = (List<string>)required.Invoke(null, new object[] { "POST", "/P/agent/tickets/bulk", input })!;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Contains("ticket.close", slugs);
+        Assert.True(allocated < 5_000_000, $"{allocated} bytes");
+    }
+
     /// <summary>Runs something once, before the next DELETE.</summary>
     private sealed class BeforeDelete : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
     {

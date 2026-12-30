@@ -1,4 +1,3 @@
-using System.Transactions;
 using Escalated.Configuration;
 using Escalated.Data;
 using Escalated.Models.Newsletter;
@@ -123,42 +122,35 @@ public class NewsletterDispatcher
         {
             await MarkSentAsync(deliveryId, newsletterId, sentAt);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (_db.FailedSaveIsUndone())
         {
             _logger.LogError(ex, "Newsletter delivery {DeliveryId} was sent, but saving that failed. Trying once more.", deliveryId);
             await MarkSentAsync(deliveryId, newsletterId, sentAt);
         }
+
+        // The context still holds these two as they were before. Anything else in it is the caller's.
+        await _db.Entry(delivery.Newsletter).ReloadAsync(ct);
+        await _db.Entry(delivery).ReloadAsync(ct);
     }
 
     /// <summary>Marks a delivery sent and counts it, together and only once however often this runs.</summary>
-    private Task MarkSentAsync(long deliveryId, int newsletterId, DateTime sentAt)
-    {
-        _db.ChangeTracker.Clear();
+    private Task MarkSentAsync(long deliveryId, int newsletterId, DateTime sentAt) =>
+        _db.SaveTogetherAsync(
+            async token =>
+            {
+                if (await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId && d.SentAt == null).ExecuteUpdateAsync(set => set
+                        .SetProperty(d => d.Status, "sent")
+                        .SetProperty(d => d.SentAt, sentAt)
+                        .SetProperty(d => d.ClaimedAt, (DateTime?)null)
+                        .SetProperty(d => d.NextAttemptAt, (DateTime?)null), token) == 0)
+                    return;
 
-        async Task MarkAsync(CancellationToken token)
-        {
-            if (await _db.NewsletterDeliveries.Where(d => d.Id == deliveryId && d.SentAt == null).ExecuteUpdateAsync(set => set
-                    .SetProperty(d => d.Status, "sent")
-                    .SetProperty(d => d.SentAt, sentAt)
-                    .SetProperty(d => d.ClaimedAt, (DateTime?)null)
-                    .SetProperty(d => d.NextAttemptAt, (DateTime?)null), token) == 0)
-                return;
-
-            await _db.Newsletters.Where(n => n.Id == newsletterId).ExecuteUpdateAsync(set => set
-                .SetProperty(n => n.SummarySent, n => n.SummarySent + 1)
-                .SetProperty(n => n.UpdatedAt, sentAt), token);
-        }
-
-        // Inside the caller's transaction no other can be started: both are saved with it.
-        if (_db.Database.CurrentTransaction is not null || _db.Database.GetEnlistedTransaction() is not null
-            || Transaction.Current is not null)
-            return MarkAsync(CancellationToken.None);
-
-        return _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
-            MarkAsync,
+                await _db.Newsletters.Where(n => n.Id == newsletterId).ExecuteUpdateAsync(set => set
+                    .SetProperty(n => n.SummarySent, n => n.SummarySent + 1)
+                    .SetProperty(n => n.UpdatedAt, sentAt), token);
+            },
             token => _db.NewsletterDeliveries.AnyAsync(d => d.Id == deliveryId && d.SentAt != null, token),
             CancellationToken.None);
-    }
 
     private async Task ReclaimStuckRowsAsync(CancellationToken ct)
     {

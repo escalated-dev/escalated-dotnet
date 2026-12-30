@@ -84,7 +84,7 @@ public class AdminNewsletterController : ControllerBase
         // Saved and planned together: a dispatch run in between would find nothing to send and mark it sent.
         // When the answer to the commit is lost, the ID tells whether it went through: never a second newsletter.
         var id = 0;
-        await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+        await _db.SaveTogetherAsync(
             async token => id = await CreateAndPlanAsync(data, token),
             token => _db.Newsletters.AnyAsync(n => n.Id == id, token), ct);
         return NewsletterHttp.Redirect(this, $"/admin/newsletters/{id}");
@@ -92,8 +92,7 @@ public class AdminNewsletterController : ControllerBase
 
     private async Task<int> CreateAndPlanAsync(NewsletterEntity data, CancellationToken ct)
     {
-        // Each attempt starts afresh, from a copy: nothing of a failed one may be saved again.
-        _db.ChangeTracker.Clear();
+        // Each attempt saves a copy of its own.
         var entity = new NewsletterEntity();
         _db.Entry(entity).CurrentValues.SetValues(data);
         _db.Newsletters.Add(entity);
@@ -185,23 +184,33 @@ public class AdminNewsletterController : ControllerBase
             await _permissions.RequireAsync(HttpContext, "newsletters.send", ct);
 
         // Saved and planned together, and only if the newsletter is still what was checked above:
-        // the dispatcher may have started sending it meanwhile. Through the execution strategy, so
-        // hosts that retry transient failures can use it.
+        // the dispatcher may have started sending it meanwhile.
         var status = entity.Status;
         var saved = false;
         var stamp = DateTime.UtcNow;
         stamp = stamp.AddTicks(-(stamp.Ticks % TimeSpan.TicksPerMicrosecond)); // what every database keeps
         string? planned = null;
-        await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
-            async token =>
-            {
-                saved = await SaveAndPlanAsync(newsletter, status, data, stamp, token);
-                planned = _db.ChangeTracker.Entries<NewsletterDelivery>().Select(e => e.Entity.TrackingToken).FirstOrDefault();
-            },
-            // Whether a commit without an answer went through: by a delivery it planned, or by its time.
-            token => planned is not null
-                ? _db.NewsletterDeliveries.AnyAsync(d => d.TrackingToken == planned, token)
-                : _db.Newsletters.AnyAsync(n => n.Id == newsletter && n.UpdatedAt == stamp, token), ct);
+        try
+        {
+            await _db.SaveTogetherAsync(
+                async token =>
+                {
+                    saved = await SaveAndPlanAsync(newsletter, status, data, stamp, token);
+                    planned = _db.ChangeTracker.Entries<NewsletterDelivery>().Where(e => e.Entity.NewsletterId == newsletter)
+                        .Select(e => e.Entity.TrackingToken).FirstOrDefault();
+                },
+                // Whether a commit without an answer went through: by a delivery it planned, or by its time.
+                token => planned is not null
+                    ? _db.NewsletterDeliveries.AnyAsync(d => d.TrackingToken == planned, token)
+                    : _db.Newsletters.AnyAsync(n => n.Id == newsletter && n.UpdatedAt == stamp, token), ct);
+        }
+        catch
+        {
+            // Or the caller's next save would make the change that failed.
+            _db.Entry(entity).State = EntityState.Detached;
+            throw;
+        }
+
         return saved
             ? NewsletterHttp.Redirect(this, $"/admin/newsletters/{newsletter}")
             : UnprocessableEntity("Only drafts and scheduled newsletters can be edited");
@@ -209,13 +218,13 @@ public class AdminNewsletterController : ControllerBase
 
     private async Task<bool> SaveAndPlanAsync(int newsletter, string status, NewsletterEntity data, DateTime stamp, CancellationToken ct)
     {
-        // Each attempt starts from the database: nothing of a failed one may be saved again.
-        _db.ChangeTracker.Clear();
         if (await _db.Newsletters.Where(n => n.Id == newsletter && n.Status == status)
                 .ExecuteUpdateAsync(set => set.SetProperty(n => n.UpdatedAt, stamp), ct) == 0)
             return false;
 
+        // Each attempt starts from the database: the context holds what was read before.
         var entity = await FindNewsletterAsync(newsletter, ct);
+        await _db.Entry(entity).ReloadAsync(ct);
         entity.Subject = data.Subject;
         entity.FromEmail = data.FromEmail;
         entity.FromName = data.FromName;

@@ -146,11 +146,13 @@ public static partial class RoutePermissions
         var values = input.ToLookup(v => v.Key, v => v.Value, StringComparer.OrdinalIgnoreCase);
         if (template.EndsWith("/bulk", StringComparison.Ordinal))
         {
-            foreach (var action in values["action"])
+            var actions = values["action"].OfType<string>().ToHashSet(StringComparer.Ordinal);
+            foreach (var action in actions)
             {
-                if (action is not null && BulkActions.TryGetValue(action, out var slugs)) required.AddRange(slugs);
-                if (action == "status") required.AddRange(values["value"].SelectMany(Closing));
+                if (BulkActions.TryGetValue(action, out var slugs)) required.AddRange(slugs);
             }
+
+            if (actions.Contains("status") && values["value"].Any(v => Closing(v).Any())) required.Add("ticket.close");
         }
         else if (template.EndsWith("/replies", StringComparison.Ordinal) || template.EndsWith("/reply", StringComparison.Ordinal))
         {

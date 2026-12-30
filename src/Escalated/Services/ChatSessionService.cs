@@ -162,30 +162,10 @@ public class ChatSessionService
         public ChatTakenException() : base("Chat session is not in a waiting state.") { }
     }
 
-    private async Task ClaimAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
-    {
-        if (_db.Database.CurrentTransaction is not { } outer)
-        {
-            // Through the execution strategy, so hosts that retry transient failures can use it.
-            await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
-                token => AssignAsync(session, agentId, now, token),
-                token => _db.ChatSessions.AnyAsync(s => s.Id == session.Id && s.Status == "active" && s.AgentId == agentId && s.AcceptedAt == now, token), ct);
-            return;
-        }
-
-        // The caller may commit its transaction although this failed.
-        const string savepoint = "escalated_chat_accept";
-        await outer.CreateSavepointAsync(savepoint, ct);
-        try
-        {
-            await AssignAsync(session, agentId, now, ct);
-        }
-        catch
-        {
-            await outer.RollbackToSavepointAsync(savepoint, CancellationToken.None);
-            throw;
-        }
-    }
+    private Task ClaimAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct) =>
+        _db.SaveTogetherAsync(
+            token => AssignAsync(session, agentId, now, token),
+            token => _db.ChatSessions.AnyAsync(s => s.Id == session.Id && s.Status == "active" && s.AgentId == agentId && s.AcceptedAt == now, token), ct);
 
     private async Task AssignAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
     {

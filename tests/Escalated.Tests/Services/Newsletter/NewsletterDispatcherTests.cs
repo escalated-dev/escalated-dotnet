@@ -279,6 +279,57 @@ public class NewsletterDispatcherTests
         Assert.Equal(2, (await db.Newsletters.AsNoTracking().SingleAsync()).SummarySent);
     }
 
+    [Fact]
+    public async Task DispatchBatchAsync_KeepsTheCallersPendingChanges()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        await SeedPendingDeliveriesAsync(db, count: 2);
+        (await db.NewsletterLists.SingleAsync()).Name = "Renamed";
+
+        await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), new RecordingNewsletterEmailSender()).DispatchBatchAsync();
+        await db.SaveChangesAsync();
+
+        Assert.Equal("Renamed", (await db.NewsletterLists.AsNoTracking().SingleAsync()).Name);
+        Assert.Equal(2, (await db.Newsletters.SingleAsync()).SummarySent);
+    }
+
+    /// <summary>Fails the first update of the sent count.</summary>
+    private sealed class FailFirstCount : DbCommandInterceptor
+    {
+        public bool Failed { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            if (Failed || !command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal)
+                || !command.CommandText.Contains("sent\" +", StringComparison.OrdinalIgnoreCase)) return ValueTask.FromResult(result);
+            Failed = true;
+            throw new IOException("busy");
+        }
+    }
+
+    [Fact]
+    public async Task DispatchBatchAsync_CountsTheMailInTheCallersTransactionWhenCountingFailsOnce()
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var failure = new FailFirstCount();
+        var options = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(options);
+        await using var db = new EscalatedDbContext(options.AddInterceptors(failure).Options);
+        lease.CreateTables(db);
+        await SeedPendingDeliveriesAsync(db, count: 1);
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await NewsletterTestHelpers.CreateDispatcher(db, new FakeNewsletterClock(DateTime.UtcNow), new RecordingNewsletterEmailSender()).DispatchBatchAsync();
+            await transaction.CommitAsync();
+        }
+
+        Assert.True(failure.Failed);
+        Assert.Equal("sent", (await db.NewsletterDeliveries.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(1, (await db.Newsletters.AsNoTracking().SingleAsync()).SummarySent);
+    }
+
     private static async Task SeedPendingDeliveriesAsync(EscalatedDbContext db, int count)
     {
         var list = new NewsletterList { Name = "Bulk", Kind = "static" };
