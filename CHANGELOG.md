@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- While two-factor is on, staff download ticket attachments only after they have passed it, as with
+  the other staff routes. Attachments on tickets they requested themselves stay open to them.
+
 ## [0.2.21] - 2026-12-30
 
 ### Security
