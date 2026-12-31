@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A wrong code while setting up two-factor returns to the setup page, with the error, also when the
   browser sends no `Referer`. It went to the challenge page, which sent the user on to the inbox.
+- Over the limit, the newsletter unsubscribe page answers 429 with a `Retry-After` header.
 
 ## [0.2.21] - 2026-12-30
 
