@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While two-factor is on, staff download ticket attachments only after they have passed it, as with
   the other staff routes. Attachments on tickets they requested themselves stay open to them.
 
+### Fixed
+
+- A wrong code while setting up two-factor returns to the setup page, with the error, also when the
+  browser sends no `Referer`. It went to the challenge page, which sent the user on to the inbox.
+
 ## [0.2.21] - 2026-12-30
 
 ### Security

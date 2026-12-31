@@ -309,6 +309,21 @@ public class TwoFactorTests
         Assert.False(await host.QueryAsync(db => db.TwoFactors.AnyAsync(t => t.UserId == "1")));
     }
 
+    [Theory]
+    [InlineData("123", "The code field must be 6 characters.")]
+    [InlineData("000000", "Invalid verification code.")]
+    public async Task On_AWrongConfirmCodeIsShownOnTheEnrolmentPage(string code, string message)
+    {
+        await using var host = await StartAsync(on: true);
+        var agent = await StaffAsync(host, "1", admin: false);
+        await agent.PostAsync(EnrolmentPath + "/setup", new { });
+
+        // Without a Referer header, as with a strict referrer policy.
+        var refused = await agent.PostAsync(EnrolmentPath + "/confirm", new { code });
+        Assert.Equal(EnrolmentPath, refused.Headers.Location!.ToString());
+        Assert.Equal(message, (await agent.PageAsync(EnrolmentPath)).GetProperty("props").GetProperty("errors").GetProperty("code").GetString());
+    }
+
     private const string EnrolmentPath = "/support/admin/settings/two-factor";
     private const string DisablePath = EnrolmentPath + "/disable";
 

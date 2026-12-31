@@ -87,19 +87,19 @@ public class TwoFactorPageController : ControllerBase
         var code = input.String("code")?.Trim();
         if (string.IsNullOrEmpty(code) || code.Length != 6)
         {
-            return Invalid("code", string.IsNullOrEmpty(code) ? "The code field is required." : "The code field must be 6 characters.");
+            return InvalidEnrolment("code", string.IsNullOrEmpty(code) ? "The code field is required." : "The code field must be 6 characters.");
         }
 
         var enrolment = await _twoFactor.EnrolmentAsync(userId, ct);
         if (enrolment is null || enrolment.IsConfirmed)
         {
-            return Invalid("code", "No pending two-factor setup found.");
+            return InvalidEnrolment("code", "No pending two-factor setup found.");
         }
 
         var codes = await _twoFactor.ConfirmAsync(userId, code, ct);
         if (codes is null)
         {
-            return Invalid("code", "Invalid verification code.");
+            return InvalidEnrolment("code", "Invalid verification code.");
         }
 
         // The code just entered proves the second factor for this browser session.
@@ -148,7 +148,7 @@ public class TwoFactorPageController : ControllerBase
                 _logger.LogInformation("Escalated: two-factor code to disable refused for {UserId} from {Ip}", userId, HttpContext.Connection.RemoteIpAddress);
             }
 
-            return UiResults.Back(HttpContext, EnrolmentPage, errors: new Dictionary<string, string> { [field] = message });
+            return InvalidEnrolment(field, message);
         }
 
         return UiResults.Back(HttpContext, EnrolmentPage, success: "Two-factor authentication disabled.");
@@ -242,6 +242,9 @@ public class TwoFactorPageController : ControllerBase
             ? Prefix + "/agent"
             : EscalatedEmbed.AdminBase(_options) + "/reports";
     }
+
+    private UiRedirectResult InvalidEnrolment(string field, string message) =>
+        UiResults.Back(HttpContext, EnrolmentPage, errors: new Dictionary<string, string> { [field] = message });
 
     private UiRedirectResult Invalid(string field, string message) =>
         UiResults.Back(HttpContext, Prefix + "/two-factor/challenge", errors: new Dictionary<string, string> { [field] = message });
