@@ -45,11 +45,19 @@ public class EscalationService
 
         foreach (var rule in rules)
         {
-            var tickets = await FindMatchingTicketsAsync(rule, ct);
-            foreach (var ticket in tickets)
+            try
             {
-                await ExecuteActionsAsync(ticket, rule, ct);
-                escalated++;
+                var tickets = await FindMatchingTicketsAsync(rule, ct);
+                foreach (var ticket in tickets)
+                {
+                    await ExecuteActionsAsync(ticket, rule, ct);
+                    escalated++;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A stored value that cannot be read: the other rules still get their turn.
+                _logger?.LogWarning(ex, "Escalation rule {RuleId} could not be run", rule.Id);
             }
         }
 
@@ -122,8 +130,8 @@ public class EscalationService
                             rule.Id, ticket.Id, value);
                     }
                     break;
-                case "change_department":
-                    await _ticketService.ChangeDepartmentAsync(ticket, int.Parse(value), null, ct);
+                case "change_department" when int.TryParse(value, out var departmentId):
+                    await _ticketService.ChangeDepartmentAsync(ticket, departmentId, null, ct);
                     break;
             }
         }

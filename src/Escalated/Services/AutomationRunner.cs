@@ -38,12 +38,21 @@ public class AutomationRunner
 
         foreach (var automation in automations)
         {
-            var tickets = await FindMatchingTicketsAsync(automation, ct);
-
-            foreach (var ticket in tickets)
+            try
             {
-                await ExecuteActionsAsync(automation, ticket, ct);
-                affected++;
+                var tickets = await FindMatchingTicketsAsync(automation, ct);
+
+                foreach (var ticket in tickets)
+                {
+                    await ExecuteActionsAsync(automation, ticket, ct);
+                    affected++;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A stored value that cannot be read: the other automations still get their turn.
+                _logger.LogWarning(ex, "Automation {AutomationId} could not be run", automation.Id);
+                continue;
             }
 
             automation.LastRunAt = DateTime.UtcNow;

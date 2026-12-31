@@ -95,6 +95,50 @@ public class RuleAssigneeTests
     }
 
     [Fact]
+    public async Task AnAutomationThatCannotBeReadDoesNotStopTheOthers()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await host.SeedAsync(async db =>
+        {
+            db.Automations.AddRange(
+                new Automation { Name = "Hours", Position = 1, Conditions = """[{"field":"hours_since_created","operator":">","value":"soon"}]""" },
+                new Automation { Name = "Actions", Position = 2, Actions = "{}" },
+                new Automation { Name = "Good", Position = 3, Actions = """[{"type":"change_priority","value":"urgent"}]""" });
+            await db.SaveChangesAsync();
+        });
+
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AutomationRunner>().RunAsync();
+
+        Assert.Equal(Enums.TicketPriority.Urgent, await host.QueryAsync(db => db.Tickets.Select(t => t.Priority).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task AnEscalationRuleThatCannotBeReadDoesNotStopTheOthers()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await host.SeedAsync(async db =>
+        {
+            db.EscalationRules.AddRange(
+                new EscalationRule { Name = "Hours", Order = 1, Conditions = """[{"field":"age_hours","value":"soon"}]""" },
+                new EscalationRule { Name = "Actions", Order = 2, Actions = "{}" },
+                new EscalationRule
+                {
+                    Name = "Good", Order = 3,
+                    Actions = """[{"type":"change_department","value":"none"},{"type":"change_priority","value":"urgent"}]""",
+                });
+            await db.SaveChangesAsync();
+        });
+
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<EscalationService>().EvaluateRulesAsync();
+
+        Assert.Equal(Enums.TicketPriority.Urgent, await host.QueryAsync(db => db.Tickets.Select(t => t.Priority).SingleAsync()));
+    }
+
+    [Fact]
     public async Task AutoAssignmentPassesOverSomebodyWhoLeft()
     {
         var (host, id) = await StartAsync();
