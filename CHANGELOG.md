@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - While two-factor is on, staff download ticket attachments only after they have passed it, as with
   the other staff routes. Attachments on tickets they requested themselves stay open to them.
+- A ticket or chat is no longer assigned to somebody who has left the staff, by automations,
+  workflows, escalation rules, macros, automatic assignment, chat routing or by hand. Rules log a
+  warning and go on with their other steps. With your own authorization policies this is checked
+  only when `TicketAccessUserResolver` is set.
 
 ### Fixed
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Escalated.Authorization;
 using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Models;
@@ -11,9 +12,11 @@ public class AutomationRunner
 {
     private readonly EscalatedDbContext _db;
     private readonly ILogger<AutomationRunner> _logger;
+    private readonly TicketAccess? _access;
 
-    public AutomationRunner(EscalatedDbContext db, ILogger<AutomationRunner> logger)
+    public AutomationRunner(EscalatedDbContext db, ILogger<AutomationRunner> logger, TicketAccess? access = null)
     {
+        _access = access;
         _db = db;
         _logger = logger;
     }
@@ -146,6 +149,13 @@ public class AutomationRunner
                         _db.Tickets.Update(ticket);
                         break;
                     case "assign":
+                        if (_access is not null && !await _access.MayBeAssignedAsync(value, ticket.Id, ct))
+                        {
+                            _logger.LogWarning("Automation {AutomationId} did not assign ticket {TicketId}: user {AgentId} is no longer staff or cannot see it",
+                                automation.Id, ticket.Id, value);
+                            break;
+                        }
+
                         ticket.AssignedTo = value;
                         ticket.UpdatedAt = DateTime.UtcNow;
                         _db.Tickets.Update(ticket);

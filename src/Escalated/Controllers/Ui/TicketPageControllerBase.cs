@@ -359,7 +359,15 @@ public abstract class TicketPageControllerBase : ControllerBase
             return UiResults.Back(HttpContext, ShowUrl(ticket), errors: new Dictionary<string, string> { ["agent_id"] = "The agent id field is required." });
         }
 
-        await _assignment.AssignAsync(ticket, agentId, this.CurrentUserId(), ct);
+        try
+        {
+            await _assignment.AssignAsync(ticket, agentId, this.CurrentUserId(), ct);
+        }
+        catch (TicketAccessDeniedException)
+        {
+            return UiResults.Back(HttpContext, ShowUrl(ticket), errors: new Dictionary<string, string> { ["agent_id"] = "The selected agent id is invalid." });
+        }
+
         return UiResults.Back(HttpContext, ShowUrl(ticket), success: "Ticket assigned.");
     }
 
