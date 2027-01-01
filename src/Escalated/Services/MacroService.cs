@@ -2,6 +2,7 @@ using System.Text.Json;
 using Escalated.Authorization;
 using Escalated.Enums;
 using Escalated.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Escalated.Services;
 
@@ -11,9 +12,12 @@ public class MacroService
     private readonly AssignmentService _assignmentService;
 
     private readonly AccessControl? _permissions;
+    private readonly ILogger<MacroService>? _logger;
 
-    public MacroService(TicketService ticketService, AssignmentService assignmentService, AccessControl? permissions = null)
+    public MacroService(TicketService ticketService, AssignmentService assignmentService, AccessControl? permissions = null,
+        ILogger<MacroService>? logger = null)
     {
+        _logger = logger;
         _ticketService = ticketService;
         _assignmentService = assignmentService;
         _permissions = permissions;
@@ -36,7 +40,8 @@ public class MacroService
         JsonSerializer.Deserialize<List<Dictionary<string, string>>>(macro.Actions) ?? new List<Dictionary<string, string>>();
 
     /// <summary>
-    /// Apply a macro's actions to a ticket.
+    /// Apply a macro's actions to a ticket. An assignment to somebody who may not have the ticket is
+    /// logged and passed over, as in a rule.
     /// </summary>
     public async Task<Ticket> ApplyAsync(Macro macro, Ticket ticket, string causerId,
         CancellationToken ct = default)
@@ -57,8 +62,17 @@ public class MacroService
                         ticket, TicketPriorityExtensions.Parse(value), causerId, ct);
                     break;
                 case "assign":
-                    ticket = await _assignmentService.AssignAsync(
-                        ticket, value, causerId, ct);
+                    try
+                    {
+                        ticket = await _assignmentService.AssignAsync(
+                            ticket, value, causerId, ct);
+                    }
+                    catch (TicketAccessDeniedException)
+                    {
+                        // The steps before it are saved, so the ones after it still get their turn.
+                        _logger?.LogWarning("Macro {MacroId} did not assign ticket {TicketId}: user {AgentId} is no longer staff or cannot see it",
+                            macro.Id, ticket.Id, value);
+                    }
                     break;
                 case "tags":
                     var tagIds = JsonSerializer.Deserialize<int[]>(value) ?? Array.Empty<int>();
