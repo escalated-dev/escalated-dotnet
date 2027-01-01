@@ -56,7 +56,9 @@ public class EscalationService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // A stored value that cannot be read: the other rules still get their turn.
+                // A stored value that cannot be read or saved: the other rules still get their turn,
+                // without the changes this one left unsaved.
+                _db.ChangeTracker.Clear();
                 _logger?.LogWarning(ex, "Escalation rule {RuleId} could not be run", rule.Id);
             }
         }
@@ -131,6 +133,13 @@ public class EscalationService
                     }
                     break;
                 case "change_department" when int.TryParse(value, out var departmentId):
+                    if (!await _db.Departments.AnyAsync(d => d.Id == departmentId, ct))
+                    {
+                        _logger?.LogWarning("Escalation rule {RuleId} did not move ticket {TicketId}: department {DepartmentId} does not exist",
+                            rule.Id, ticket.Id, departmentId);
+                        break;
+                    }
+
                     await _ticketService.ChangeDepartmentAsync(ticket, departmentId, null, ct);
                     break;
             }
