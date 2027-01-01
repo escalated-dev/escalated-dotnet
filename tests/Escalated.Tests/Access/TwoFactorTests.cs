@@ -331,12 +331,15 @@ public class TwoFactorTests
 
     [Theory]
     [InlineData("123", "The code field must be 6 characters.")]
-    [InlineData("000000", "Invalid verification code.")]
-    public async Task On_AWrongConfirmCodeIsShownOnTheEnrolmentPage(string code, string message)
+    [InlineData(null, "Invalid verification code.")]
+    public async Task On_AWrongConfirmCodeIsShownOnTheEnrolmentPage(string? code, string message)
     {
         await using var host = await StartAsync(on: true);
         var agent = await StaffAsync(host, "1", admin: false);
         await agent.PostAsync(EnrolmentPath + "/setup", new { });
+        var qrUri = (await agent.PageAsync(EnrolmentPath)).GetProperty("props").GetProperty("flash")
+            .GetProperty("two_factor_setup").GetProperty("qr_uri").GetString()!;
+        code ??= WrongCode(Regex.Match(qrUri, "secret=([A-Z2-7]+)").Groups[1].Value);
 
         // Without a Referer header, as with a strict referrer policy.
         var refused = await agent.PostAsync(EnrolmentPath + "/confirm", new { code });
