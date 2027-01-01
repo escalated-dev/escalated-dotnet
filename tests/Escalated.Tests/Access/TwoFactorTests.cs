@@ -173,8 +173,10 @@ public class TwoFactorTests
         Assert.Equal(HttpStatusCode.Found, (await other.GetAsync("/support/agent")).StatusCode);
     }
 
-    [Fact]
-    public async Task On_StaffDownloadAttachmentsOnlyOnceTwoFactorIsPassed()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task On_StaffDownloadAttachmentsOnlyOnceTwoFactorIsPassed(bool inertia)
     {
         await using var host = await StartAsync(on: true);
         var agent = await StaffAsync(host, "1", admin: false);
@@ -212,8 +214,22 @@ public class TwoFactorTests
         // A ticket the user requested stays open to them, as to any customer.
         Assert.Equal("https://cdn.example.com/a.pdf", (await agent.GetAsync(own)).Headers.Location!.ToString());
 
-        var passed = await agent.PostAsync("/support/two-factor/challenge", new { code = NextCode(secret) });
-        Assert.Equal(others, passed.Headers.Location!.ToString());
+        var verify = Visit(HttpMethod.Post, "/support/two-factor/challenge", new { code = NextCode(secret) });
+        if (!inertia) verify.Headers.Remove("X-Inertia");
+        var passed = await agent.SendAsync(verify);
+        if (inertia)
+        {
+            // A file is no page: the browser itself goes there, not the script that posted the code.
+            Assert.Equal(HttpStatusCode.Conflict, passed.StatusCode);
+            Assert.Equal(others, passed.Headers.GetValues("X-Inertia-Location").Single());
+            Assert.Null(passed.Headers.Location);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.SeeOther, passed.StatusCode);
+            Assert.Equal(others, passed.Headers.Location!.ToString());
+        }
+
         Assert.Equal("https://cdn.example.com/a.pdf", (await agent.GetAsync(others)).Headers.Location!.ToString());
     }
 
