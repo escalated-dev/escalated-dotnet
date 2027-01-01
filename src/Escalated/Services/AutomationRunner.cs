@@ -45,21 +45,22 @@ public class AutomationRunner
                 foreach (var ticket in tickets)
                 {
                     await ExecuteActionsAsync(automation, ticket, ct);
-                    affected++;
                 }
+
+                automation.LastRunAt = DateTime.UtcNow;
+                _db.Automations.Update(automation);
+                await _db.SaveChangesAsync(ct);
+                affected += tickets.Count;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // A stored value that cannot be read: the other automations still get their turn.
+                // A stored value that cannot be read or saved: nothing of this automation is kept,
+                // and the other automations still get their turn.
+                _db.ChangeTracker.Clear();
                 _logger.LogWarning(ex, "Automation {AutomationId} could not be run", automation.Id);
-                continue;
             }
-
-            automation.LastRunAt = DateTime.UtcNow;
-            _db.Automations.Update(automation);
         }
 
-        await _db.SaveChangesAsync(ct);
         return affected;
     }
 
