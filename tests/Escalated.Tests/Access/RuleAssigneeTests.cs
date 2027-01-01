@@ -284,4 +284,33 @@ public class RuleAssigneeTests
 
         Assert.Equal(Agent, await AssigneeAsync(host, id));
     }
+
+    [Fact]
+    public async Task SkillRoutingTakesTheNextBestAgentWhenTheBestOneLeft()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        const string idle = "3";
+        await host.GrantRoleAsync(idle, "escalated-agent");
+        await host.SeedAsync(async db =>
+        {
+            var department = new Department { Name = "Support", Slug = "support" };
+            var skill = new Skill { Name = "Billing", Slug = "billing" };
+            skill.RoutingDepartments.Add(new SkillRoutingDepartment { Department = department });
+            skill.AgentSkills.Add(new AgentSkill { UserId = Former, Proficiency = 5 });
+            skill.AgentSkills.Add(new AgentSkill { UserId = Agent, Proficiency = 3 });
+            db.Skills.Add(skill);
+            // Somebody without the skill has the fewest open tickets.
+            db.AgentProfiles.AddRange(new AgentProfile { UserId = idle }, new AgentProfile { UserId = Agent });
+            db.Tickets.Add(new Ticket { Reference = "ESC-2", Subject = "Other", RequesterId = "customer", AssignedTo = Agent });
+            await db.SaveChangesAsync();
+            await db.Tickets.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.DepartmentId, department.Id));
+        });
+
+        using var scope = host.Services.CreateScope();
+        var ticket = await scope.ServiceProvider.GetRequiredService<Data.EscalatedDbContext>().Tickets.SingleAsync(t => t.Id == id);
+        await scope.ServiceProvider.GetRequiredService<AssignmentService>().AutoAssignAsync(ticket);
+
+        Assert.Equal(Agent, await AssigneeAsync(host, id));
+    }
 }

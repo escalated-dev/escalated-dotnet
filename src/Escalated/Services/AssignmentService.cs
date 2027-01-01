@@ -71,10 +71,12 @@ public class AssignmentService
         // matches or skill routing is unavailable.
         if (_skillRouting is not null)
         {
-            var skilledAgentId = await _skillRouting.FindBestAgentAsync(ticket, ct);
-            if (skilledAgentId is not null && (_access is null || await _access.MayBeAssignedAsync(skilledAgentId, ticket.Id, ct)))
+            foreach (var skilledAgentId in await _skillRouting.FindMatchingAgentIdsAsync(ticket, ct))
             {
-                return await AssignAsync(ticket, skilledAgentId, null, ct);
+                if (_access is null || await _access.MayBeAssignedAsync(skilledAgentId, ticket.Id, ct))
+                {
+                    return await AssignAsync(ticket, skilledAgentId, null, ct);
+                }
             }
         }
 
