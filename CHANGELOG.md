@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number, say) no longer stops the ones after it. It is logged and passed over.
 - An escalation rule that names a deleted department goes on with its other steps, and a change that
   could not be saved no longer makes the rules after it fail.
+- An automation that cannot be finished leaves no changes behind. The notes it had already added were
+  kept, and added again on every run.
 - Automations read the condition "Hours since assigned", which was ignored, so that the automation
   acted on every open ticket. "Exactly" a number of hours now means that hour, not "more than".
 
