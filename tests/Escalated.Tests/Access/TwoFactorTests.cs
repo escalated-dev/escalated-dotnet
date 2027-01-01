@@ -188,7 +188,11 @@ public class TwoFactorTests
                 await db.SaveChangesAsync();
                 var attachment = new Attachment
                 {
-                    AttachableType = "ticket", AttachableId = ticket.Id, Filename = "a.pdf", Disk = "s3", Path = "https://cdn.example.com/a.pdf",
+                    AttachableType = "ticket",
+                    AttachableId = ticket.Id,
+                    Filename = "a.pdf",
+                    Disk = "s3",
+                    Path = "https://cdn.example.com/a.pdf",
                 };
                 db.Attachments.Add(attachment);
                 await db.SaveChangesAsync();
