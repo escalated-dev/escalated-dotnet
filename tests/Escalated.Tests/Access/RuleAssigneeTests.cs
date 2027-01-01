@@ -99,6 +99,27 @@ public class RuleAssigneeTests
     }
 
     [Theory]
+    [InlineData(Agent, Agent)]
+    [InlineData(Former, null)]
+    public async Task AMacroAssignsOnlyToStaffAndTheOtherStepsStillRun(string named, string? expected)
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        using var scope = host.Services.CreateScope();
+        var ticket = await scope.ServiceProvider.GetRequiredService<Data.EscalatedDbContext>().Tickets.SingleAsync();
+        var macro = new Macro
+        {
+            Actions = $$"""[{"type":"reply","value":"Hello"},{"type":"assign","value":"{{named}}"},{"type":"priority","value":"urgent"}]""",
+        };
+
+        await scope.ServiceProvider.GetRequiredService<MacroService>().ApplyAsync(macro, ticket, Agent);
+
+        Assert.Equal(expected, await AssigneeAsync(host, id));
+        Assert.Equal(Enums.TicketPriority.Urgent, await host.QueryAsync(db => db.Tickets.Select(t => t.Priority).SingleAsync()));
+        Assert.Equal(1, await host.QueryAsync(db => db.Replies.CountAsync()));
+    }
+
+    [Theory]
     [InlineData("hours_since_assigned", ">", Agent, 5, true)]
     [InlineData("hours_since_assigned", ">", Agent, 1, false)]
     [InlineData("hours_since_assigned", ">", null, 5, false)]
