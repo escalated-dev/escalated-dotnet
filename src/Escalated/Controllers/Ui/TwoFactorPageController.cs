@@ -5,6 +5,7 @@ using Escalated.Configuration;
 using Escalated.Services;
 using Escalated.Ui;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -162,7 +163,7 @@ public class TwoFactorPageController : ControllerBase
         var userId = this.CurrentUserId();
         if (await _twoFactor.ConfirmedForAsync(userId, ct) is null || TwoFactorSession.Passed(HttpContext, userId))
         {
-            return new UiRedirectResult(await IntendedAsync());
+            return await ToIntendedAsync();
         }
 
         return UiResults.Render("Escalated/Auth/TwoFactorChallenge", new
@@ -184,7 +185,7 @@ public class TwoFactorPageController : ControllerBase
         var enrolment = await _twoFactor.ConfirmedForAsync(userId, ct);
         if (enrolment is null)
         {
-            return new UiRedirectResult(await IntendedAsync());
+            return await ToIntendedAsync();
         }
 
         var input = await UiInput.ReadAsync(Request, ct);
@@ -213,7 +214,7 @@ public class TwoFactorPageController : ControllerBase
         }
 
         TwoFactorSession.MarkPassed(HttpContext, userId);
-        return new UiRedirectResult(await IntendedAsync());
+        return await ToIntendedAsync();
     }
 
     private const int StatusCodes429 = 429;
@@ -228,6 +229,22 @@ public class TwoFactorPageController : ControllerBase
     {
         Response.Headers.RetryAfter = "60";
         return StatusCode(StatusCodes429);
+    }
+
+    /// <summary>
+    /// On to the page asked for before the challenge. An attachment is a file and no page: an Inertia
+    /// visit is told to send the browser itself there (<c>409</c> with <c>X-Inertia-Location</c>).
+    /// </summary>
+    private async Task<IActionResult> ToIntendedAsync()
+    {
+        var url = await IntendedAsync();
+        if (InertiaHeaders.IsInertia(Request) && url.StartsWith(Request.PathBase + "/support/attachments/", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.Headers[InertiaHeaders.Location] = url;
+            return StatusCode(StatusCodes.Status409Conflict);
+        }
+
+        return new UiRedirectResult(url);
     }
 
     private async Task<string> IntendedAsync()
