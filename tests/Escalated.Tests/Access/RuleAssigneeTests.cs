@@ -222,6 +222,26 @@ public class RuleAssigneeTests
     }
 
     [Fact]
+    public async Task AnAutomationThatStopsHalfwayLeavesNothingBehind()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await host.SeedAsync(async db =>
+        {
+            db.Automations.AddRange(
+                new Automation { Name = "Half", Position = 1, Actions = """[{"type":"add_note","value":"Half"},null]""" },
+                new Automation { Name = "Good", Position = 2, Actions = """[{"type":"add_note","value":"Good"}]""" });
+            await db.SaveChangesAsync();
+        });
+
+        using var scope = host.Services.CreateScope();
+        Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AutomationRunner>().RunAsync());
+
+        Assert.Equal("Good", await host.QueryAsync(db => db.Replies.Where(r => r.TicketId == id).Select(r => r.Body).SingleAsync()));
+        Assert.Equal("Good", await host.QueryAsync(db => db.Automations.Where(a => a.LastRunAt != null).Select(a => a.Name).SingleAsync()));
+    }
+
+    [Fact]
     public async Task AutoAssignmentPassesOverSomebodyWhoLeft()
     {
         var (host, id) = await StartAsync();
