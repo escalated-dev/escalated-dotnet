@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Escalated.Tests.Access;
 
-/// <summary>A stored rule may name a person who has left the staff since: the ticket is not given to them.</summary>
+/// <summary>Automations and escalation rules on real tables. A stored rule may name a person who has left the staff since: the ticket is not given to them.</summary>
 public class RuleAssigneeTests
 {
     private const string Agent = "1";
@@ -92,6 +92,36 @@ public class RuleAssigneeTests
             .ExecuteAsync(ticket, $$"""[{"type":"assign_agent","value":"{{named}}"}]""");
 
         Assert.Equal(expected, await AssigneeAsync(host, id));
+    }
+
+    [Theory]
+    [InlineData("hours_since_assigned", ">", Agent, 5, true)]
+    [InlineData("hours_since_assigned", ">", Agent, 1, false)]
+    [InlineData("hours_since_assigned", ">", null, 5, false)]
+    [InlineData("hours_since_created", "=", null, 2, true)]
+    [InlineData("hours_since_created", "=", null, 5, false)]
+    [InlineData("hours_since_created", "=", null, 1, false)]
+    public async Task AnAutomationReadsEveryHourConditionOfTheForm(string field, string op, string? assignee, int hoursAgo, bool matches)
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await host.SeedAsync(async db =>
+        {
+            var then = DateTime.UtcNow.AddHours(-hoursAgo).AddMinutes(-5);
+            await db.Tickets.Where(t => t.Id == id).ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.AssignedTo, assignee).SetProperty(t => t.CreatedAt, then).SetProperty(t => t.UpdatedAt, then));
+            db.Automations.Add(new Automation
+            {
+                Name = "Hours", Conditions = $$"""[{"field":"{{field}}","operator":"{{op}}","value":2}]""",
+                Actions = """[{"type":"change_priority","value":"urgent"}]""",
+            });
+            await db.SaveChangesAsync();
+        });
+
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AutomationRunner>().RunAsync();
+
+        Assert.Equal(matches, await host.QueryAsync(db => db.Tickets.AnyAsync(t => t.Priority == Enums.TicketPriority.Urgent)));
     }
 
     [Fact]
