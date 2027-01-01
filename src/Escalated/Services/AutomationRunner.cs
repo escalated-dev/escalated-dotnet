@@ -86,6 +86,11 @@ public class AutomationRunner
                     var updatedThreshold = DateTime.UtcNow.AddHours(-int.Parse(value));
                     query = ApplyDateOperator(query, t => t.UpdatedAt, op, updatedThreshold);
                     break;
+                case "hours_since_assigned":
+                    // Approximated by the last update of an assigned ticket, as in escalated-laravel.
+                    var assignedThreshold = DateTime.UtcNow.AddHours(-int.Parse(value));
+                    query = ApplyDateOperator(query.Where(t => t.AssignedTo != null), t => t.UpdatedAt, op, assignedThreshold);
+                    break;
                 case "account":
                     query = TicketRoutingConditions.WhereAccount(query, value, condition.GetValueOrDefault("operator", "equals"));
                     break;
@@ -127,6 +132,9 @@ public class AutomationRunner
             ">=" => query.Where(t => EF.Property<DateTime>(t, GetPropertyName(selector)) <= threshold),
             "<" => query.Where(t => EF.Property<DateTime>(t, GetPropertyName(selector)) > threshold),
             "<=" => query.Where(t => EF.Property<DateTime>(t, GetPropertyName(selector)) >= threshold),
+            // "exactly 2" is from two hours up to three
+            "=" => query.Where(t => EF.Property<DateTime>(t, GetPropertyName(selector)) <= threshold
+                && EF.Property<DateTime>(t, GetPropertyName(selector)) > threshold.AddHours(-1)),
             _ => query.Where(t => EF.Property<DateTime>(t, GetPropertyName(selector)) < threshold),
         };
     }
