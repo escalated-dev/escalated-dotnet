@@ -41,7 +41,9 @@ public class RuleAssigneeTests
         {
             db.Automations.Add(new Automation
             {
-                Name = "Assign", Active = true, Conditions = "[]",
+                Name = "Assign",
+                Active = true,
+                Conditions = "[]",
                 Actions = $$"""[{"type":"assign","value":"{{named}}"},{"type":"change_priority","value":"urgent"}]""",
             });
             await db.SaveChangesAsync();
@@ -65,7 +67,9 @@ public class RuleAssigneeTests
         {
             db.EscalationRules.Add(new EscalationRule
             {
-                Name = "Assign", IsActive = true, Conditions = "[]",
+                Name = "Assign",
+                IsActive = true,
+                Conditions = "[]",
                 Actions = $$"""[{"type":"assign_to","value":"{{named}}"},{"type":"change_priority","value":"urgent"}]""",
             });
             await db.SaveChangesAsync();
@@ -112,7 +116,8 @@ public class RuleAssigneeTests
                 .SetProperty(t => t.AssignedTo, assignee).SetProperty(t => t.CreatedAt, then).SetProperty(t => t.UpdatedAt, then));
             db.Automations.Add(new Automation
             {
-                Name = "Hours", Conditions = $$"""[{"field":"{{field}}","operator":"{{op}}","value":2}]""",
+                Name = "Hours",
+                Conditions = $$"""[{"field":"{{field}}","operator":"{{op}}","value":2}]""",
                 Actions = """[{"type":"change_priority","value":"urgent"}]""",
             });
             await db.SaveChangesAsync();
@@ -156,7 +161,8 @@ public class RuleAssigneeTests
                 new EscalationRule { Name = "Actions", Order = 2, Actions = "{}" },
                 new EscalationRule
                 {
-                    Name = "Good", Order = 3,
+                    Name = "Good",
+                    Order = 3,
                     Actions = """[{"type":"change_department","value":"none"},{"type":"change_priority","value":"urgent"}]""",
                 });
             await db.SaveChangesAsync();
