@@ -174,6 +174,53 @@ public class RuleAssigneeTests
         Assert.Equal(Enums.TicketPriority.Urgent, await host.QueryAsync(db => db.Tickets.Select(t => t.Priority).SingleAsync()));
     }
 
+    private static Task AddRulesAsync(EscalatedTestHost host, params string[] actions) =>
+        host.SeedAsync(async db =>
+        {
+            db.EscalationRules.AddRange(actions.Select((a, i) => new EscalationRule { Name = "Rule " + i, Order = i, Actions = a }));
+            await db.SaveChangesAsync();
+        });
+
+    [Fact]
+    public async Task AnEscalationRuleNamingADeletedDepartmentGoesOnWithItsOtherSteps()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await AddRulesAsync(host, """[{"type":"change_department","value":"999"},{"type":"change_priority","value":"urgent"}]""");
+
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<EscalationService>().EvaluateRulesAsync();
+
+        var ticket = await host.QueryAsync(db => db.Tickets.AsNoTracking().SingleAsync(t => t.Id == id));
+        Assert.Equal(Enums.TicketPriority.Urgent, ticket.Priority);
+        Assert.Null(ticket.DepartmentId);
+    }
+
+    [Fact]
+    public async Task AFailedSaveOfOneEscalationRuleIsNotCarriedIntoTheNext()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await AddRulesAsync(host,
+            """[{"type":"change_priority","value":"low"}]""",
+            $$"""[{"type":"assign_to","value":"{{Agent}}"}]""");
+        await host.SeedAsync(async db =>
+        {
+            var type = db.Model.FindEntityType(typeof(Ticket))!;
+            var table = type.GetTableName();
+            var priority = type.FindProperty(nameof(Ticket.Priority))!.GetColumnName();
+#pragma warning disable EF1002 // Names from the model, no input.
+            await db.Database.ExecuteSqlRawAsync(
+                $"CREATE TRIGGER refuse_priority BEFORE UPDATE ON \"{table}\" WHEN NEW.\"{priority}\" <> OLD.\"{priority}\" BEGIN SELECT RAISE(ABORT, 'refused'); END");
+#pragma warning restore EF1002
+        });
+
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<EscalationService>().EvaluateRulesAsync();
+
+        Assert.Equal(Agent, await AssigneeAsync(host, id));
+    }
+
     [Fact]
     public async Task AutoAssignmentPassesOverSomebodyWhoLeft()
     {
