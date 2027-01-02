@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number, say) no longer stops the ones after it. It is logged and passed over.
 - An escalation rule that names a deleted department goes on with its other steps, and a change that
   could not be saved no longer makes the rules after it fail.
+- A step of an automation or escalation rule that times out counts as a failure of that one. It stopped
+  the ones after it.
 - An automation that cannot be finished, or has a step that fails, leaves no changes behind. The notes
   it had already added were kept, and added again on every run.
 - A chat transfer that is refused or fails changes nothing on the ticket. It could reset the time of the
