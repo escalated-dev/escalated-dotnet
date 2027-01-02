@@ -2,6 +2,7 @@ using Escalated.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -89,6 +90,16 @@ public static class TwoFactorSession
             : null;
     }
 
+    /// <summary>The path of the challenge page, from its route: a custom <c>RoutePrefix</c> does not move it.</summary>
+    internal static string ChallengePath(HttpContext context) => PagePath(context, nameof(Controllers.Ui.TwoFactorPageController.Challenge), "/two-factor/challenge");
+
+    /// <summary>The path of the page where a user sets up two-factor, from its route.</summary>
+    internal static string EnrolmentPath(HttpContext context) => PagePath(context, nameof(Controllers.Ui.TwoFactorPageController.Index), "/admin/settings/two-factor");
+
+    private static string PagePath(HttpContext context, string action, string path) =>
+        context.RequestServices.GetRequiredService<LinkGenerator>().GetPathByAction(context, action, "TwoFactorPage", new { area = "" })
+        ?? context.Request.PathBase + "/support" + path; // a host without endpoint routing
+
     private static CookieOptions Options(HttpContext context) => new()
     {
         Path = "/",
@@ -156,16 +167,15 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
             return;
         }
 
-        var root = "/" + _options.Value.RoutePrefix.Trim('/');
         // Only scripts call a plugin endpoint: they are told, never redirected.
         var script = RoutePermissions.Under(template, PluginEndpoints);
         switch (await TwoFactorSession.PendingAsync(http, _twoFactor, userId, http.RequestAborted))
         {
             case "challenge":
-                context.Result = Refusal(http, root, "challenge", script);
+                context.Result = Refusal(http, "challenge", script);
                 return;
             case "enrol" when !RoutePermissions.Under(template, "/P/admin/settings/two-factor"):
-                context.Result = Refusal(http, root, "enrol", script);
+                context.Result = Refusal(http, "enrol", script);
                 return;
         }
 
@@ -176,11 +186,11 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
     /// The answer to a staff request with a <paramref name="pending"/> step
     /// (<see cref="TwoFactorSession.PendingAsync"/>): 403 for a script or JSON client, else a redirect to that step.
     /// </summary>
-    internal static Microsoft.AspNetCore.Mvc.IActionResult Refusal(HttpContext http, string root, string pending, bool script = false)
+    internal static Microsoft.AspNetCore.Mvc.IActionResult Refusal(HttpContext http, string pending, bool script = false)
     {
         var (location, message) = pending == "challenge"
-            ? (root + "/two-factor/challenge", "Two-factor authentication is required.")
-            : (root + "/admin/settings/two-factor", "Set up two-factor authentication to continue.");
+            ? (TwoFactorSession.ChallengePath(http), "Two-factor authentication is required.")
+            : (TwoFactorSession.EnrolmentPath(http), "Set up two-factor authentication to continue.");
         var request = http.Request;
         var json = script || !Ui.InertiaHeaders.IsInertia(request)
             && request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
@@ -195,7 +205,7 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
             TwoFactorSession.RememberIntended(http, request.PathBase + request.Path + request.QueryString);
         }
 
-        http.Response.Headers.Location = request.PathBase + location;
+        http.Response.Headers.Location = location;
         return new Microsoft.AspNetCore.Mvc.StatusCodeResult(get ? StatusCodes.Status302Found : StatusCodes.Status303SeeOther);
     }
 }
