@@ -1,3 +1,8 @@
+using Escalated.Controllers.Ui;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Escalated.Ui;
 
 /// <summary>
@@ -127,7 +132,8 @@ public static class UiRoutes
         ["escalated.admin.settings.mcp"] = "{prefix}/admin/settings/mcp",
         ["escalated.admin.settings.mcp.update"] = "{prefix}/admin/settings/mcp",
         // Two-factor enrolment and the challenge (ADR 2026-10-29-configurable-access-features).
-        // TwoFactorPageController answers at /support whatever the route prefix.
+        // TwoFactorPageController answers at /support whatever the route prefix, unless the host
+        // moves it: a page gets the addresses of the registered endpoints (see TwoFactorPages).
         ["escalated.admin.two-factor.index"] = "support/admin/settings/two-factor",
         ["escalated.admin.two-factor.setup"] = "support/admin/settings/two-factor/setup",
         ["escalated.admin.two-factor.confirm"] = "support/admin/settings/two-factor/confirm",
@@ -265,6 +271,36 @@ public static class UiRoutes
         ["escalated.admin.workflows.reorder"] = "{prefix}/admin/workflows/reorder",
         ["escalated.admin.workflows.logs"] = "{prefix}/admin/workflows/logs",
     };
+
+    private static readonly Dictionary<string, string> TwoFactorPages = new()
+    {
+        ["escalated.admin.two-factor.index"] = nameof(TwoFactorPageController.Index),
+        ["escalated.admin.two-factor.setup"] = nameof(TwoFactorPageController.Setup),
+        ["escalated.admin.two-factor.confirm"] = nameof(TwoFactorPageController.Confirm),
+        ["escalated.admin.two-factor.disable"] = nameof(TwoFactorPageController.Disable),
+        ["escalated.two-factor.challenge"] = nameof(TwoFactorPageController.Challenge),
+        ["escalated.two-factor.verify"] = nameof(TwoFactorPageController.Verify),
+    };
+
+    /// <summary>
+    /// As <see cref="Resolve(IReadOnlyDictionary{string, string}, Configuration.EscalatedOptions)"/>, with the
+    /// two-factor pages at the addresses of their endpoints. A name the host has set keeps the host's path.
+    /// </summary>
+    internal static Dictionary<string, string> Resolve(IReadOnlyDictionary<string, string> routes, Configuration.EscalatedOptions options, HttpContext context)
+    {
+        var resolved = Resolve(routes, options);
+        var links = context.RequestServices.GetRequiredService<LinkGenerator>();
+        foreach (var (name, action) in TwoFactorPages)
+        {
+            if (routes.TryGetValue(name, out var path) && path == Defaults[name]
+                && links.GetPathByAction(context, action, "TwoFactorPage", new { area = "" }) is { } registered)
+            {
+                resolved[name] = registered;
+            }
+        }
+
+        return resolved;
+    }
 
     /// <summary>
     /// The routes with <c>{prefix}</c> filled in, as absolute paths, following the admin while it
