@@ -292,6 +292,36 @@ public class ChatTransferTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusedOrFailedTransferLeavesTheTicketAsItWas(bool fails)
+    {
+        await using var host = await StartAsync(options => options.TicketAccessUserResolver = id => id switch
+        {
+            "gone" when fails => throw new TimeoutException(),
+            "gone" => Task.FromResult<System.Security.Claims.ClaimsPrincipal?>(null),
+            _ => Task.FromResult<System.Security.Claims.ClaimsPrincipal?>(new(new System.Security.Claims.ClaimsIdentity(
+                new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, id) }, "host"))),
+        });
+        var billing = await DepartmentAsync(host);
+        var session = await ActiveChatAsync(host);
+        var before = await TicketAsync(host, session.TicketId);
+
+        using var scope = host.Services.CreateScope();
+        var chats = scope.ServiceProvider.GetRequiredService<ChatSessionService>();
+        var refused = await Record.ExceptionAsync(() => chats.TransferAsync(session.Id, "gone", billing));
+        Assert.IsType(fails ? typeof(TimeoutException) : typeof(ChatTransferRefusedException), refused);
+        // Nor does the next save on the same context bring the change back.
+        await scope.ServiceProvider.GetRequiredService<Escalated.Data.EscalatedDbContext>().SaveChangesAsync();
+
+        var after = await TicketAsync(host, session.TicketId);
+        Assert.Equal(before.DepartmentId, after.DepartmentId);
+        Assert.Equal(before.UpdatedAt, after.UpdatedAt);
+        Assert.Equal("from", after.AssignedTo);
+        Assert.Equal("from", (await SessionAsync(host, session.Id)).AgentId);
+    }
+
+    [Theory]
     [InlineData(null, "/support")]
     [InlineData("helpdesk", "/helpdesk")]
     public async Task TheNamedRoute_TransfersFromTheTicketPage(string? prefix, string mount)
