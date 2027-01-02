@@ -309,16 +309,50 @@ public class ChatTransferTests
 
         using var scope = host.Services.CreateScope();
         var chats = scope.ServiceProvider.GetRequiredService<ChatSessionService>();
+        var db = scope.ServiceProvider.GetRequiredService<Escalated.Data.EscalatedDbContext>();
+        var saves = 0;
+        db.SavingChanges += (_, _) => saves++;
         var refused = await Record.ExceptionAsync(() => chats.TransferAsync(session.Id, "gone", billing));
         Assert.IsType(fails ? typeof(TimeoutException) : typeof(ChatTransferRefusedException), refused);
+        // Not even in a transaction: a caller's own may have no savepoints to undo it with.
+        Assert.Equal(0, saves);
         // Nor does the next save on the same context bring the change back.
-        await scope.ServiceProvider.GetRequiredService<Escalated.Data.EscalatedDbContext>().SaveChangesAsync();
+        await db.SaveChangesAsync();
 
         var after = await TicketAsync(host, session.TicketId);
         Assert.Equal(before.DepartmentId, after.DepartmentId);
         Assert.Equal(before.UpdatedAt, after.UpdatedAt);
         Assert.Equal("from", after.AssignedTo);
         Assert.Equal("from", (await SessionAsync(host, session.Id)).AgentId);
+    }
+
+    [Fact]
+    public async Task WithAnotherDepartment_TheAgentMustSeeTheTicketThere()
+    {
+        await using var host = await StartAsync(options => options.Visibility = "department");
+        var (billing, sales) = (await DepartmentAsync(host), await DepartmentAsync(host));
+        await host.GrantRoleAsync("stays", "escalated-agent");
+        await host.SeedAsync(async db =>
+        {
+            db.DepartmentAgents.Add(new DepartmentAgent { DepartmentId = billing, AgentId = "from" });
+            db.DepartmentAgents.Add(new DepartmentAgent { DepartmentId = billing, AgentId = "stays" });
+            db.DepartmentAgents.Add(new DepartmentAgent { DepartmentId = sales, AgentId = "to" });
+            await db.SaveChangesAsync();
+        });
+        var session = await ActiveChatAsync(host, billing);
+
+        using (var refused = await TransferAsync(host, session.Id, new { agent_id = "stays", department_id = sales }))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        }
+        Assert.Equal(("from", (int?)billing), ((await SessionAsync(host, session.Id)).AgentId, (await TicketAsync(host, session.TicketId)).DepartmentId));
+
+        // The one who hands it over no longer sees it afterwards.
+        using var response = await TransferAsync(host, session.Id, new { agent_id = "to", department_id = sales });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("to", (await SessionAsync(host, session.Id)).AgentId);
+        var ticket = await TicketAsync(host, session.TicketId);
+        Assert.Equal(("to", (int?)sales), (ticket.AssignedTo, ticket.DepartmentId));
     }
 
     [Theory]
