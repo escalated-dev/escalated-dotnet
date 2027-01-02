@@ -221,47 +221,24 @@ public class ChatSessionService
         var ticket = await _db.Tickets.FirstOrDefaultAsync(t => t.Id == session.TicketId, ct)
             ?? throw new InvalidOperationException("Underlying ticket not found.");
         var fromAgentId = session.AgentId;
-        var previousDepartmentId = ticket.DepartmentId;
-
-        if (toDepartmentId is not null)
+        // In whole microseconds, as in AcceptAsync.
+        var now = DateTime.UtcNow;
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        try
         {
-            ticket.DepartmentId = toDepartmentId;
-            ticket.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(ct);
+            await _db.SaveTogetherAsync(
+                token => HandOverAsync(session, ticket, toAgentId, toDepartmentId, now, token),
+                token => _db.ChatSessions.AnyAsync(s => s.Id == session.Id && s.UpdatedAt == now, token), ct);
+        }
+        catch
+        {
+            // Rolled back: forget the changes, or the next save on this context would make them.
+            _db.Entry(session).State = EntityState.Detached;
+            _db.Entry(ticket).State = EntityState.Detached;
+            throw;
         }
 
-        // The agent must be staff who can see the ticket in its new department.
-        if (!string.IsNullOrEmpty(toAgentId) && _access is not null && !await _access.MayBeAssignedAsync(toAgentId, ticket.Id, ct))
-        {
-            if (toDepartmentId is not null)
-            {
-                ticket.DepartmentId = previousDepartmentId;
-                await _db.SaveChangesAsync(ct);
-            }
-            throw new ChatTransferRefusedException("Agent cannot access this ticket.");
-        }
-
-        if (toDepartmentId is not null)
-        {
-            session.DepartmentId = toDepartmentId;
-        }
-        if (!string.IsNullOrEmpty(toAgentId))
-        {
-            session.AgentId = toAgentId;
-            ticket.AssignedTo = toAgentId;
-        }
-        else
-        {
-            session.AgentId = null;
-            session.Status = "waiting";
-            session.AcceptedAt = null;
-            ticket.AssignedTo = null;
-        }
-        session.UpdatedAt = DateTime.UtcNow;
-        ticket.UpdatedAt = DateTime.UtcNow;
-        _db.ChatSessions.Update(session);
-        _db.Tickets.Update(ticket);
-        await _db.SaveChangesAsync(ct);
+        _db.ChangeTracker.AcceptAllChanges();
 
         await _events.DispatchAsync(new ChatSessionTransferredEvent(session, fromAgentId, string.IsNullOrEmpty(toAgentId) ? null : toAgentId, toDepartmentId), ct);
 
@@ -284,6 +261,44 @@ public class ChatSessionService
         }
 
         return session;
+    }
+
+    private async Task HandOverAsync(ChatSession session, Ticket ticket, string? toAgentId, int? toDepartmentId, DateTime now, CancellationToken ct)
+    {
+        ticket.UpdatedAt = now;
+        if (toDepartmentId is not null)
+        {
+            ticket.DepartmentId = toDepartmentId;
+            await _db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
+        }
+
+        // The agent must be staff who can see the ticket in its new department.
+        if (!string.IsNullOrEmpty(toAgentId) && _access is not null && !await _access.MayBeAssignedAsync(toAgentId, ticket.Id, ct))
+        {
+            throw new ChatTransferRefusedException("Agent cannot access this ticket.");
+        }
+
+        if (toDepartmentId is not null)
+        {
+            session.DepartmentId = toDepartmentId;
+        }
+        if (!string.IsNullOrEmpty(toAgentId))
+        {
+            session.AgentId = toAgentId;
+            ticket.AssignedTo = toAgentId;
+        }
+        else
+        {
+            session.AgentId = null;
+            session.Status = "waiting";
+            session.AcceptedAt = null;
+            ticket.AssignedTo = null;
+        }
+        session.UpdatedAt = now;
+        _db.ChatSessions.Update(session);
+        _db.Tickets.Update(ticket);
+        // The changes stay pending until the commit, so a second attempt saves them again.
+        await _db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
     }
 
     /// <summary>
