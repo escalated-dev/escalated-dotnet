@@ -180,11 +180,8 @@ public class AutomationRunner
                     var tag = await _db.Tags.FirstOrDefaultAsync(t => t.Name == value, ct);
                     if (tag != null)
                     {
-                        // An earlier step may have added it: that is not saved yet.
-                        var exists = _db.TicketTags.Local.Any(tt => tt.TicketId == ticket.Id && tt.TagId == tag.Id)
-                            || await _db.TicketTags.AnyAsync(
-                                tt => tt.TicketId == ticket.Id && tt.TagId == tag.Id, ct);
-                        if (!exists)
+                        // Finds one an earlier step added too, which is not saved yet.
+                        if (await _db.TicketTags.FindAsync([ticket.Id, tag.Id], ct) is null)
                             _db.TicketTags.Add(new TicketTag { TicketId = ticket.Id, TagId = tag.Id });
                     }
                     break;
