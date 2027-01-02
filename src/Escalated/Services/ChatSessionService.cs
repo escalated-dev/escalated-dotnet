@@ -215,106 +215,79 @@ public class ChatSessionService
             ?? throw new InvalidOperationException("Chat session not found.");
 
         if (session.Status == "ended")
-            throw ChatEnded();
+            throw new ChatTransferRefusedException("Chat session has already ended.");
         if (string.IsNullOrEmpty(toAgentId) && toDepartmentId is null)
             throw new ChatTransferRefusedException("Provide an agent_id or department_id.");
         if (toDepartmentId is { } departmentId && !await _db.Departments.AnyAsync(d => d.Id == departmentId, ct))
             throw new ChatTransferRefusedException("The selected department_id is invalid.");
 
-        if (string.IsNullOrEmpty(toAgentId)) toAgentId = null;
-        string? fromAgentId = null;
-        // In whole microseconds, as in AcceptAsync.
-        var now = DateTime.UtcNow;
-        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
-        try
-        {
-            await _db.SaveTogetherAsync(
-                async token => fromAgentId = await HandOverAsync(session, toAgentId, toDepartmentId, now, token),
-                // Who hands the chat over may not see it in its new department.
-                token => _db.ChatSessions.IgnoreQueryFilters().AnyAsync(s => s.Id == session.Id && s.UpdatedAt == now, token), ct);
-        }
-        catch
-        {
-            // Rolled back: what these were read as may be gone.
-            _db.Entry(session).State = EntityState.Detached;
-            foreach (var entry in _db.ChangeTracker.Entries<Ticket>().Where(e => e.Entity.Id == session.TicketId).ToList())
-                entry.State = EntityState.Detached;
-            throw;
-        }
+        var ticket = await _db.Tickets.FirstOrDefaultAsync(t => t.Id == session.TicketId, ct)
+            ?? throw new InvalidOperationException("Underlying ticket not found.");
+        var fromAgentId = session.AgentId;
 
-        _db.ChangeTracker.AcceptAllChanges();
-
-        await _events.DispatchAsync(new ChatSessionTransferredEvent(session, fromAgentId, toAgentId, toDepartmentId), ct);
-
-        return toAgentId is null
-            ? await TicketAccessScope.WithoutVisibilityAsync(() => RouteTransferredAsync(session, toDepartmentId, ct))
-            : session;
-    }
-
-    /// <summary>
-    /// Gives a chat that went back to the queue to the agent routing picks. The transfer itself is done:
-    /// whatever goes wrong here leaves the chat as it is now, waiting or taken by someone else.
-    /// </summary>
-    private async Task<ChatSession> RouteTransferredAsync(ChatSession session, int? departmentId, CancellationToken ct)
-    {
-        try
-        {
-            var route = await _routing.ResolveAsync(departmentId, ct);
-            return !string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, session.TicketId, ct))
-                ? await AcceptAsync(session.Id, route.AgentId, ct)
-                : session;
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            if (ex is not ChatTakenException)
-                _logger?.LogWarning(ex, "Chat {ChatSessionId} was transferred but could not be routed to an agent", session.Id);
-            return await FindByIdAsync(session.Id, ct) ?? session;
-        }
-    }
-
-    /// <summary>
-    /// One attempt at a transfer: reads the chat and its ticket again, checks everything before it
-    /// writes, and writes only what a transfer changes. Returns the agent who had the chat.
-    /// </summary>
-    private async Task<string?> HandOverAsync(ChatSession session, string? toAgentId, int? toDepartmentId, DateTime now, CancellationToken ct)
-    {
-        var current = await _db.ChatSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == session.Id, ct)
-            ?? throw new InvalidOperationException("Chat session not found.");
-        if (current.Status == "ended") throw ChatEnded();
-        if (!await _db.Tickets.AnyAsync(t => t.Id == current.TicketId, ct))
-            throw new InvalidOperationException("Underlying ticket not found.");
-
-        // The agent must be staff who can see the ticket in its new department.
-        if (toAgentId is not null && _access is not null && !await _access.MayBeAssignedAsync(toAgentId, current.TicketId, ct, toDepartmentId))
-        {
+        // Before anything is written: the agent must be staff who can see the
+        // ticket in its new department.
+        if (!string.IsNullOrEmpty(toAgentId) && _access is not null && !await _access.MayBeAssignedAsync(toAgentId, ticket.Id, ct, toDepartmentId))
             throw new ChatTransferRefusedException("Agent cannot access this ticket.");
+
+        if (toDepartmentId is not null)
+        {
+            ticket.DepartmentId = toDepartmentId;
+            session.DepartmentId = toDepartmentId;
+        }
+        if (!string.IsNullOrEmpty(toAgentId))
+        {
+            session.AgentId = toAgentId;
+            ticket.AssignedTo = toAgentId;
+        }
+        else
+        {
+            session.AgentId = null;
+            session.Status = "waiting";
+            session.AcceptedAt = null;
+            ticket.AssignedTo = null;
+        }
+        session.UpdatedAt = DateTime.UtcNow;
+        ticket.UpdatedAt = DateTime.UtcNow;
+        _db.ChatSessions.Update(session);
+        _db.Tickets.Update(ticket);
+        await _db.SaveChangesAsync(ct);
+
+        await _events.DispatchAsync(new ChatSessionTransferredEvent(session, fromAgentId, string.IsNullOrEmpty(toAgentId) ? null : toAgentId, toDepartmentId), ct);
+
+        if (string.IsNullOrEmpty(toAgentId))
+        {
+            string? routedTo = null;
+            try
+            {
+                var route = await _routing.ResolveAsync(toDepartmentId, ct);
+                if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, ticket.Id, ct)))
+                    routedTo = route.AgentId;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // Only the look-up failed. The transfer itself is done: the chat waits in the queue.
+                _logger?.LogWarning(ex, "Chat {ChatSessionId} was transferred but could not be routed to an agent", session.Id);
+            }
+
+            if (routedTo is not null)
+            {
+                try
+                {
+                    // Who transfers the chat may not see it in its new department.
+                    session = await TicketAccessScope.WithoutVisibilityAsync(() => AcceptAsync(session.Id, routedTo, ct));
+                }
+                catch (ChatTakenException)
+                {
+                    // Someone took it from the queue first. The transfer itself is done: answer with the chat as it is now.
+                    if (await FindByIdAsync(session.Id, ct) is not { } current) throw;
+                    session = current;
+                }
+            }
         }
 
-        var toQueue = toAgentId is null;
-        var moved = await _db.ChatSessions.Where(s => s.Id == current.Id && s.Status != "ended")
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(c => c.AgentId, toAgentId)
-                .SetProperty(c => c.DepartmentId, c => toDepartmentId ?? c.DepartmentId)
-                .SetProperty(c => c.Status, c => toQueue ? "waiting" : c.Status)
-                .SetProperty(c => c.AcceptedAt, c => toQueue ? null : c.AcceptedAt)
-                .SetProperty(c => c.UpdatedAt, now), ct);
-        if (moved == 0) throw ChatEnded();
-        await _db.Tickets.Where(t => t.Id == current.TicketId)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(t => t.AssignedTo, toAgentId)
-                .SetProperty(t => t.DepartmentId, t => toDepartmentId ?? t.DepartmentId)
-                .SetProperty(t => t.UpdatedAt, now), ct);
-
-        // What the caller had changed is saved with it. It stays pending until the commit, so a second
-        // attempt saves it again.
-        await _db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
-        await _db.Entry(session).ReloadAsync(ct);
-        foreach (var entry in _db.ChangeTracker.Entries<Ticket>().Where(e => e.Entity.Id == current.TicketId && e.State == EntityState.Unchanged).ToList())
-            await entry.ReloadAsync(ct);
-        return current.AgentId;
+        return session;
     }
-
-    private static ChatTransferRefusedException ChatEnded() => new("Chat session has already ended.");
 
     /// <summary>
     /// Send a message within a chat session. The message is stored as a

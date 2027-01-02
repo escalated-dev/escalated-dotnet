@@ -30,11 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the ones after it.
 - An automation that cannot be finished, or has a step that fails, leaves no changes behind. The notes
   it had already added were kept, and added again on every run.
-- A chat transfer that is refused or fails changes nothing on the ticket. It could reset the time of the
-  last update, and keep the new department. A chat that ended meanwhile stays ended, and a transfer that
-  the database makes the host repeat keeps what others changed in between.
-- An agent who hands a chat and its department to another agent is no longer answered with 404 when only
-  the new agent can see the ticket.
+- A chat transfer that is refused changes nothing on the ticket. It could reset the time of the last update.
+- An agent who hands a chat to another department is no longer answered with 404 when they cannot see the
+  ticket there.
 - A chat transferred to a department stays transferred and waits in the queue when looking for an agent
   there fails. The request was answered with an error although the transfer was done.
 - Assigning several tickets at once to somebody who has left the staff says how many were not assigned.
