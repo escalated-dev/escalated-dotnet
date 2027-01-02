@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Two-factor and roles and permissions guard every admin and agent page and endpoint, whatever
+  `RoutePrefix` is set, and the pages of a switched-off access feature answer 404 with any prefix.
+  Without a `RoutePrefix` of your own nothing changes.
 - While two-factor is on, staff download ticket attachments only after they have passed it, as with
   the other staff routes. Attachments on tickets they requested themselves stay open to them.
   Once two-factor is passed, the browser goes on to the download.

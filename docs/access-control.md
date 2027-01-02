@@ -37,6 +37,8 @@ the roles they hold (`escalated_role_user`). Nothing else grants one: the gate
 roles `escalated-admin` and `escalated-agent` (or a host policy) only decide
 who reaches an area. Give users who should have everything the `admin` role.
 
+- This goes by the endpoint and not by its address, so it holds with any `RoutePrefix`. An endpoint of
+  Escalated's that is not open to guests or customers counts as staff.
 - The route to permission map is `Escalated.Authorization.RoutePermissions`
   (escalated-laravel's `RoutePermissions`, keyed by method and route
   template). A staff route missing from it is refused, and a test checks that

@@ -85,15 +85,15 @@ public sealed class EnforceRoutePermissionsFilter : IAsyncResourceFilter
         var template = RoutePermissions.Template(context.ActionDescriptor, _options.Value.RoutePrefix);
         var token = context.HttpContext.Items.ContainsKey("EscalatedApiToken");
         var enforce = token ? _access.TokenPermissionsEnforced : _access.Enforced;
-        if (!enforce || template is null || !RoutePermissions.IsStaffRoute(template))
+        if (!enforce || !RoutePermissions.IsStaffAction(context.ActionDescriptor, template))
         {
             await next();
             return;
         }
 
         var request = context.HttpContext.Request;
-        var mapped = RoutePermissions.Mapped(request.Method, template);
-        if (mapped is null)
+        var mapped = template is null ? null : RoutePermissions.Mapped(request.Method, template);
+        if (template is null || mapped is null)
         {
             Forbid(context);
             return;

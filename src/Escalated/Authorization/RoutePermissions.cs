@@ -1,6 +1,12 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.RegularExpressions;
+using Escalated.Configuration;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Routing;
 
 namespace Escalated.Authorization;
 
@@ -71,14 +77,76 @@ public static partial class RoutePermissions
     }
 
     /// <summary>
-    /// The template of an action as the map reads it. An embedded admin action (ADR
-    /// 2026-11-05-embeddable-admin) reads as its standalone admin template, so the same entries,
-    /// feature switches and two-factor rules apply wherever the admin is mounted.
+    /// The template of an action as the map reads it. For an action of Escalated's it is the one its
+    /// controller declares, so the same entries, feature switches and two-factor rules apply at
+    /// whatever address it answers: under a <c>RoutePrefix</c> or not, in an embedded admin (ADR
+    /// 2026-11-05-embeddable-admin), or moved by a convention of the host. An action of the host is
+    /// read from its address. Null when there is no template; see <see cref="IsStaffAction"/>.
     /// </summary>
-    public static string? Template(Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor action, string routePrefix)
+    public static string? Template(ActionDescriptor action, string routePrefix)
     {
-        var embedded = action.EndpointMetadata?.OfType<Configuration.EscalatedEmbeddedAdminMetadata>().FirstOrDefault();
+        if (OwnController(action) is { } controller)
+        {
+            return Declared.GetValue(action, _ => new DeclaredTemplate(DeclaredBy((ControllerActionDescriptor)action, controller))).Value;
+        }
+
+        var embedded = action.EndpointMetadata?.OfType<EscalatedEmbeddedAdminMetadata>().FirstOrDefault();
         return Template(embedded?.StandaloneTemplate ?? action.AttributeRouteInfo?.Template, routePrefix);
+    }
+
+    private sealed record DeclaredTemplate(string? Value);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ActionDescriptor, DeclaredTemplate> Declared = new();
+
+    /// <summary>Whether the action is Escalated's, or the host's on a controller that derives from one of them.</summary>
+    internal static bool IsOwn(ActionDescriptor action) => OwnController(action) is not null;
+
+    /// <summary>The controller of Escalated's that the action is on, or that the host's controller derives from.</summary>
+    private static Type? OwnController(ActionDescriptor action)
+    {
+        for (Type? type = (action as ControllerActionDescriptor)?.ControllerTypeInfo; type is not null; type = type.BaseType)
+        {
+            if (type.Assembly == typeof(RoutePermissions).Assembly)
+            {
+                return type;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? DeclaredBy(ControllerActionDescriptor action, Type controller)
+    {
+        static List<string?> Templates(System.Reflection.MemberInfo member) =>
+            member.GetCustomAttributes(inherit: true).OfType<IRouteTemplateProvider>().Select(route => route.Template).ToList();
+
+        var templates = Templates(controller).DefaultIfEmpty()
+            .SelectMany(_ => Templates(action.MethodInfo), (area, route) => AttributeRouteModel.CombineTemplates(area, route))
+            .OfType<string>()
+            .Select(template => Template(template, EscalatedRoutePrefixConvention.DefaultPrefix)!)
+            .ToList();
+
+        // An action with more than one address: the one whose end this is.
+        var address = "/" + action.AttributeRouteInfo?.Template;
+        return templates.FirstOrDefault(template => address.EndsWith(template.StartsWith("/P/", StringComparison.Ordinal) ? template[2..] : template, StringComparison.OrdinalIgnoreCase))
+            ?? templates.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Whether the action, with its <see cref="Template(ActionDescriptor, string)"/>, is for staff. An
+    /// action of Escalated's is, unless it is open to guests or customers or is the two-factor challenge.
+    /// </summary>
+    internal static bool IsStaffAction(ActionDescriptor action, string? template)
+    {
+        if (template is not null && IsStaffRoute(template))
+        {
+            return true;
+        }
+
+        return IsOwn(action)
+            && !(template is not null && Under(template, "/P/two-factor"))
+            && !action.EndpointMetadata.OfType<IAllowAnonymous>().Any()
+            && !action.EndpointMetadata.OfType<IAuthorizeData>().Any(data => data.Policy == EscalatedPolicies.Customer);
     }
 
     /// <summary>Whether the template is a staff route: admin, agent, the staff API, newsletters.</summary>
