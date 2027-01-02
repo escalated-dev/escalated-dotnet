@@ -264,6 +264,13 @@ public class ChatSessionServiceTests
 
         public Func<Task>? Then { get; set; }
 
+        /// <summary>Counts the transactions from here on.</summary>
+        public void Arm(Func<Task> then)
+        {
+            _started = 0;
+            Then = then;
+        }
+
         public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
             TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken ct = default)
         {
@@ -364,5 +371,79 @@ public class ChatSessionServiceTests
         Assert.Equal(2, failure.Commits);
         var ticket = await other.Tickets.AsNoTracking().SingleAsync();
         Assert.Equal(("Newer", "1"), (ticket.Subject, ticket.AssignedTo));
+    }
+
+    /// <summary>A transfer whose first commit fails; <paramref name="between"/> runs before the second attempt.</summary>
+    private static async Task<(Exception? Failure, ChatSession Session, Ticket Ticket)> TransferTwiceAsync(Func<EscalatedDbContext, Task> between)
+    {
+        using var lease = TestDatabase.LeaseDatabase();
+        var plain = new DbContextOptionsBuilder<EscalatedDbContext>();
+        lease.Configure(plain);
+        await using var other = new EscalatedDbContext(plain.Options);
+        lease.CreateTables(other);
+        var failure = new RetryingDatabase.FailFirstCommit { Armed = false };
+        var rolledBack = new AfterRollback();
+        await using var db = new EscalatedDbContext(new DbContextOptionsBuilder<EscalatedDbContext>(plain.Options)
+            .UseRetries(failure).AddInterceptors(rolledBack).Options);
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        await service.AcceptAsync(session.Id, agentId: "1");
+        failure.Armed = true;
+        rolledBack.Arm(() => between(other));
+
+        var thrown = await Record.ExceptionAsync(() => service.TransferAsync(session.Id, "2", null));
+        await db.SaveChangesAsync();
+
+        return (thrown, await other.ChatSessions.AsNoTracking().SingleAsync(), await other.Tickets.AsNoTracking().SingleAsync());
+    }
+
+    [Fact]
+    public async Task TransferAsync_ASecondAttemptDoesNotReopenAChatThatEndedInBetween()
+    {
+        var (failure, session, ticket) = await TransferTwiceAsync(async other =>
+        {
+            await other.ChatSessions.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "ended"));
+            await other.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Resolved));
+        });
+
+        Assert.IsType<ChatTransferRefusedException>(failure);
+        Assert.Equal(("ended", "1"), (session.Status, session.AgentId));
+        Assert.Equal((TicketStatus.Resolved, "1"), (ticket.Status, ticket.AssignedTo));
+    }
+
+    [Fact]
+    public async Task TransferAsync_ASecondAttemptKeepsEditsMadeInBetween()
+    {
+        var (failure, session, ticket) = await TransferTwiceAsync(async other =>
+        {
+            await other.ChatSessions.ExecuteUpdateAsync(s => s.SetProperty(c => c.VisitorName, "Newer"));
+            await other.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.Subject, "Newer"));
+        });
+
+        Assert.Null(failure);
+        Assert.Equal(("Newer", "active", "2"), (session.VisitorName, session.Status, session.AgentId));
+        Assert.Equal(("Newer", "2"), (ticket.Subject, ticket.AssignedTo));
+    }
+
+    [Fact]
+    public async Task TransferAsync_SavesWhatTheCallerAddedOnce()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var events = TestHelpers.MockEventDispatcher();
+        var service = new ChatSessionService(db, new TicketService(db, events.Object, TestHelpers.DefaultOptions()),
+            new ChatRoutingService(db), events.Object, TestHelpers.DefaultOptions());
+        var session = await service.StartAsync("Visitor");
+        var department = new Department { Name = "Billing", Slug = "billing" };
+        db.Departments.Add(department);
+        await db.SaveChangesAsync();
+        db.Replies.Add(new Reply { TicketId = session.TicketId, Body = "Handing over", IsInternalNote = true });
+
+        await service.TransferAsync(session.Id, "2", department.Id);
+        await db.SaveChangesAsync();
+
+        Assert.Equal("Handing over", (await db.Replies.AsNoTracking().SingleAsync()).Body);
+        Assert.Equal(department.Id, (await db.Tickets.AsNoTracking().SingleAsync()).DepartmentId);
     }
 }
