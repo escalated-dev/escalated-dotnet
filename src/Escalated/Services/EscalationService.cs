@@ -54,9 +54,9 @@ public class EscalationService
                     escalated++;
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // A stored value that cannot be read or saved: the other rules still get their turn,
+                // A stored value that cannot be read or saved, or a step that times out: the other rules still get their turn,
                 // without the changes this one left unsaved.
                 _db.ChangeTracker.Clear();
                 _logger?.LogWarning(ex, "Escalation rule {RuleId} could not be run", rule.Id);

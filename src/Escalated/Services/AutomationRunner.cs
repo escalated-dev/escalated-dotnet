@@ -52,9 +52,9 @@ public class AutomationRunner
                 await _db.SaveChangesAsync(ct);
                 affected += tickets.Count;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // A stored value that cannot be read, or a step or save that fails: nothing of this automation is kept,
+                // A stored value that cannot be read, or a step or save that fails or times out: nothing of this automation is kept,
                 // and the other automations still get their turn.
                 _db.ChangeTracker.Clear();
                 _logger.LogWarning(ex, "Automation {AutomationId} could not be run", automation.Id);

@@ -362,4 +362,46 @@ public class RuleAssigneeTests
 
         Assert.Equal(Agent, await AssigneeAsync(host, id));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATimeoutStopsOneRuleAndOurOwnCancellationStopsAll(bool cancelled)
+    {
+        using var stop = new CancellationTokenSource();
+        await using var host = await EscalatedTestHost.StartAsync(options => options.TicketAccessUserResolver = _ =>
+        {
+            if (cancelled) stop.Cancel();
+            throw new TaskCanceledException("timeout");
+        });
+        await host.SeedAsync(async db =>
+        {
+            db.Tickets.Add(new Ticket { Reference = "ESC-1", Subject = "Subject", RequesterId = "customer" });
+            const string assign = """[{"type":"change_priority","value":"low"},{"type":"assign","value":"1"}]""";
+            const string urgent = """[{"type":"change_priority","value":"urgent"}]""";
+            db.Automations.Add(new Automation { Name = "1", Active = true, Position = 1, Conditions = "[]", Actions = assign });
+            db.Automations.Add(new Automation { Name = "2", Active = true, Position = 2, Conditions = "[]", Actions = urgent });
+            db.EscalationRules.Add(new EscalationRule { Name = "1", IsActive = true, Order = 1, Conditions = "[]", Actions = assign.Replace("\"assign\"", "\"assign_to\"") });
+            db.EscalationRules.Add(new EscalationRule { Name = "2", IsActive = true, Order = 2, Conditions = "[]", Actions = urgent });
+            await db.SaveChangesAsync();
+        });
+
+        foreach (var run in new Func<IServiceProvider, Task>[]
+                 {
+                     services => services.GetRequiredService<AutomationRunner>().RunAsync(stop.Token),
+                     services => services.GetRequiredService<EscalationService>().EvaluateRulesAsync(stop.Token),
+                 })
+        {
+            using var scope = host.Services.CreateScope();
+            var thrown = await Record.ExceptionAsync(() => run(scope.ServiceProvider));
+            Assert.Equal(cancelled, thrown is OperationCanceledException);
+            var priority = await host.QueryAsync(async db =>
+            {
+                var now = await db.Tickets.Select(t => t.Priority).SingleAsync();
+                await db.Tickets.ExecuteUpdateAsync(s => s.SetProperty(t => t.Priority, Enums.TicketPriority.Medium));
+                return now;
+            });
+            Assert.Equal(!cancelled, priority == Enums.TicketPriority.Urgent);
+        }
+    }
 }
