@@ -205,7 +205,7 @@ public sealed class InertiaResult : IActionResult
             Page = page,
             PageJson = json,
             Title = options.Ui.Title,
-            Head = new HtmlString(DefaultEscalatedUiRootView.Head(options, services.GetRequiredService<IOptions<UiRouteOptions>>().Value)),
+            Head = new HtmlString(DefaultEscalatedUiRootView.Head(options, services.GetRequiredService<IOptions<UiRouteOptions>>().Value, context.HttpContext)),
             Mount = new HtmlString(DefaultEscalatedUiRootView.Mount(options, json)),
             Navigation = navigation,
         };

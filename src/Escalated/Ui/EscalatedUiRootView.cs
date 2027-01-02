@@ -45,7 +45,7 @@ public sealed class DefaultEscalatedUiRootView : IEscalatedUiRootView
         html.Append("<meta charset=\"utf-8\">\n");
         html.Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
         html.Append("<title>").Append(WebUtility.HtmlEncode(ui.Title)).Append("</title>\n");
-        html.Append(Head(options, _routes.Value));
+        html.Append(Head(options, _routes.Value, context));
         html.Append("</head>\n<body>\n");
         html.Append(Mount(options, pageJson));
         if (!string.IsNullOrEmpty(ui.BodyHtml))
@@ -61,13 +61,13 @@ public sealed class DefaultEscalatedUiRootView : IEscalatedUiRootView
     /// What the default view writes in <c>&lt;head&gt;</c> after the title: the route helper
     /// (following the admin while it is embedded) and <see cref="UiOptions.HeadHtml"/>.
     /// </summary>
-    internal static string Head(EscalatedOptions options, UiRouteOptions routes)
+    internal static string Head(EscalatedOptions options, UiRouteOptions routes, HttpContext context)
     {
         var ui = options.Ui;
         var html = new StringBuilder();
         if (ui.RouteHelper)
         {
-            html.Append("<script>").Append(RouteHelperScript(UiRoutes.Resolve(routes.Routes, options))).Append("</script>\n");
+            html.Append("<script>").Append(RouteHelperScript(UiRoutes.Resolve(routes.Routes, options, context))).Append("</script>\n");
         }
         if (!string.IsNullOrEmpty(ui.HeadHtml))
         {

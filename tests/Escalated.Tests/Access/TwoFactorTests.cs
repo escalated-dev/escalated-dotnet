@@ -3,16 +3,20 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Escalated.Authorization;
+using Escalated.Controllers.Ui;
 using Escalated.Data;
 using Escalated.Middleware;
 using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
+using Escalated.Ui;
 using Escalated.Hubs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Connections.Features;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -281,6 +285,48 @@ public class TwoFactorTests
         Assert.Equal(page, (await agent.PostAsync(action, new { code = WrongCode(secret) })).Headers.Location!.ToString());
         var passed = await agent.PostAsync(action, new { code = NextCode(secret) });
         Assert.Equal(download, passed.Headers.GetValues("X-Inertia-Location").Single());
+    }
+
+    /// <summary>A host that moves the two-factor pages.</summary>
+    private sealed class MovedTwoFactorPages : IControllerModelConvention
+    {
+        public void Apply(ControllerModel controller)
+        {
+            if (controller.ControllerType != typeof(TwoFactorPageController)) return;
+            foreach (var route in controller.Actions.SelectMany(action => action.Selectors).Select(selector => selector.AttributeRouteModel!))
+            {
+                route.Template = route.Template!.Replace("support/", "helpdesk/");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task On_TheSetupFormsHaveTheAddressesOfTheRegisteredEndpoints()
+    {
+        await using var host = await EscalatedTestHost.StartAsync(
+            options =>
+            {
+                options.Ui.Enabled = true;
+                options.Access.TwoFactor = true;
+            },
+            services =>
+            {
+                services.Configure<MvcOptions>(mvc => mvc.Conventions.Add(new MovedTwoFactorPages()));
+                services.Configure<UiRouteOptions>(routes => routes.Routes["escalated.admin.two-factor.disable"] = "account/two-factor/off");
+            });
+        var agent = await StaffAsync(host, "1", admin: false);
+        const string page = "/helpdesk/admin/settings/two-factor";
+
+        var html = await (await agent.SendAsync(new HttpRequestMessage(HttpMethod.Get, page) { Headers = { { "Accept", "text/html" } } })).Content.ReadAsStringAsync();
+
+        string Route(string name) => Regex.Match(html, "\"" + Regex.Escape(name) + "\":\"([^\"]+)\"").Groups[1].Value;
+        Assert.Equal(page, Route("escalated.admin.two-factor.index"));
+        Assert.Equal(page + "/confirm", Route("escalated.admin.two-factor.confirm"));
+        Assert.Equal("/helpdesk/two-factor/challenge", Route("escalated.two-factor.challenge"));
+        Assert.Equal("/helpdesk/two-factor/challenge", Route("escalated.two-factor.verify"));
+        Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(Route("escalated.admin.two-factor.setup"), new { })).StatusCode);
+        // A name the host sets itself keeps the host's path.
+        Assert.Equal("/account/two-factor/off", Route("escalated.admin.two-factor.disable"));
     }
 
     [Fact]
