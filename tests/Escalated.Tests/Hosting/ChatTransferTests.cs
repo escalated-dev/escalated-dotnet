@@ -391,6 +391,12 @@ public class ChatTransferTests
         var ticket = await TicketAsync(host, session.TicketId);
         Assert.Equal((fails ? null : "routed", (int?)sales), (ticket.AssignedTo, ticket.DepartmentId));
         Assert.Single(await DeliveriesAsync(host, "chat.transferred"));
+
+        // A new chat waits just the same, with its one ticket.
+        using var scope = host.Services.CreateScope();
+        var started = await scope.ServiceProvider.GetRequiredService<ChatSessionService>().StartAsync("Next", "next@example.com", "Hello?", sales);
+        Assert.Equal(fails ? ("waiting", null) : ("active", "routed"), (started.Status, started.AgentId));
+        Assert.Equal(1, await host.QueryAsync(db => db.Tickets.CountAsync(t => t.GuestEmail == "next@example.com")));
     }
 
     [Theory]
