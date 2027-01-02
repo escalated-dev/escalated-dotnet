@@ -193,7 +193,9 @@ public class ChatSessionService
 
     private async Task AssignAsync(ChatSession session, string agentId, DateTime now, CancellationToken ct)
     {
-        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id && s.Status == "waiting")
+        // Nor may it have been moved to another department since the agent was checked for this one.
+        var departmentId = session.DepartmentId;
+        var claimed = await _db.ChatSessions.Where(s => s.Id == session.Id && s.Status == "waiting" && s.DepartmentId == departmentId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, "active")
                 .SetProperty(c => c.AgentId, agentId)
@@ -274,7 +276,12 @@ public class ChatSessionService
         _db.Tickets.Update(ticket);
         await _db.SaveChangesAsync(ct);
 
-        await _events.DispatchAsync(new ChatSessionTransferredEvent(session, fromAgentId, string.IsNullOrEmpty(toAgentId) ? null : toAgentId, toDepartmentId), ct);
+        // Who transfers the chat may not see it in its new department: its workflows run all the same.
+        await TicketAccessScope.WithoutVisibilityAsync(async () =>
+        {
+            await _events.DispatchAsync(new ChatSessionTransferredEvent(session, fromAgentId, string.IsNullOrEmpty(toAgentId) ? null : toAgentId, toDepartmentId), ct);
+            return true;
+        });
 
         if (string.IsNullOrEmpty(toAgentId))
         {

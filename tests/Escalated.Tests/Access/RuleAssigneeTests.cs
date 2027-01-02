@@ -56,6 +56,31 @@ public class RuleAssigneeTests
         Assert.Equal(Enums.TicketPriority.Urgent, await host.QueryAsync(db => db.Tickets.Select(t => t.Priority).SingleAsync()));
     }
 
+    [Fact]
+    public async Task AnAutomationThatAddsATagTwiceStillDoesItsOtherSteps()
+    {
+        var (host, id) = await StartAsync();
+        await using var _ = host;
+        await host.SeedAsync(async db =>
+        {
+            db.Tags.Add(new Tag { Name = "late", Slug = "late" });
+            db.Automations.Add(new Automation
+            {
+                Name = "Tag",
+                Active = true,
+                Conditions = "[]",
+                Actions = """[{"type":"add_tag","value":"late"},{"type":"add_tag","value":"late"},{"type":"change_priority","value":"urgent"}]""",
+            });
+            await db.SaveChangesAsync();
+        });
+
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AutomationRunner>().RunAsync();
+
+        Assert.Equal(1, await host.QueryAsync(db => db.TicketTags.CountAsync(t => t.TicketId == id)));
+        Assert.Equal(Enums.TicketPriority.Urgent, await host.QueryAsync(db => db.Tickets.Select(t => t.Priority).SingleAsync()));
+    }
+
     [Theory]
     [InlineData(Agent, Agent)]
     [InlineData(Former, null)]
