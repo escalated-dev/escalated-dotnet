@@ -112,8 +112,11 @@ public class NewsletterPublicController : ControllerBase
     public async Task<IActionResult> UnsubscribeStore(string token, CancellationToken ct)
     {
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (TooManyUnsubscribeAttempts(ip))
+        if (UnsubscribeRetryAfter(ip) is { } seconds)
+        {
+            Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return StatusCode(429, "Too Many Requests");
+        }
 
         var delivery = await FindDeliveryAsync(token, ct);
         if (delivery?.ContactId is int contactId)
@@ -158,7 +161,8 @@ public class NewsletterPublicController : ControllerBase
     private static string StripTokenExtension(string token) =>
         TokenExtensionRegex.Replace(token, string.Empty);
 
-    private static bool TooManyUnsubscribeAttempts(string ip)
+    /// <summary>Counts the attempt. Over 60 a minute, the seconds until the next one is allowed; else null.</summary>
+    private static int? UnsubscribeRetryAfter(string ip)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var entry = UnsubscribeAttempts.AddOrUpdate(
@@ -170,7 +174,7 @@ public class NewsletterPublicController : ControllerBase
                     return (1, now + 60_000);
                 return (existing.Count + 1, existing.ExpiresAt);
             });
-        return entry.Count > 60;
+        return entry.Count > 60 ? (int)Math.Max(1, (entry.ExpiresAt - now + 999) / 1000) : null;
     }
 
     private static string UnsubscribeHtml(string token, string? email, bool confirmed)

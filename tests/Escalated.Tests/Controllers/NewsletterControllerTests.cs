@@ -75,6 +75,21 @@ public class NewsletterControllerTests
     }
 
     [Fact]
+    public async Task UnsubscribeStore_OverTheLimitSaysWhenToTryAgain()
+    {
+        var db = TestHelpers.CreateInMemoryDb();
+        var controller = CreatePublicController(db, CreateTracker(db));
+        controller.ControllerContext.HttpContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse("203.0.113.77");
+        for (var i = 0; i < 60; i++)
+            Assert.IsType<ContentResult>(await controller.UnsubscribeStore("unknown", CancellationToken.None));
+
+        var refused = Assert.IsType<ObjectResult>(await controller.UnsubscribeStore("unknown", CancellationToken.None));
+
+        Assert.Equal(429, refused.StatusCode);
+        Assert.InRange(int.Parse(controller.Response.Headers.RetryAfter.ToString()), 1, 60);
+    }
+
+    [Fact]
     public async Task UnsubscribeStore_SetsMarketingOptOut()
     {
         var db = TestHelpers.CreateInMemoryDb();

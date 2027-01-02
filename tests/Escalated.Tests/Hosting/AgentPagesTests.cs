@@ -315,6 +315,7 @@ public class AgentPagesTests
 
         await PostAsync(client, "status", new { status = "in_progress" });
         await PostAsync(client, "priority", new { priority = "low" });
+        await host.GrantRoleAsync(OtherAgent, "escalated-agent");
         await PostAsync(client, "assign", new { agent_id = OtherAgent });
         await PostAsync(client, "department", new { department_id = seed.OtherDepartmentId });
         await PostAsync(client, "tags", new { tag_ids = new[] { seed.OtherTagId } });
@@ -333,6 +334,7 @@ public class AgentPagesTests
     [InlineData("priority", "priority", "extreme")]
     [InlineData("department", "department_id", "999")]
     [InlineData("assign", "agent_id", "")]
+    [InlineData("assign", "agent_id", Customer)]
     [InlineData("tags", "tag_ids", "999")]
     [InlineData("macro", "macro_id", "999")]
     public async Task InvalidInput_ComesBackAsAnError(string action, string field, string value)

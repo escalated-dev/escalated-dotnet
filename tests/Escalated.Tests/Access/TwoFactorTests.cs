@@ -174,6 +174,46 @@ public class TwoFactorTests
     }
 
     [Fact]
+    public async Task On_StaffDownloadAttachmentsOnlyOnceTwoFactorIsPassed()
+    {
+        await using var host = await StartAsync(on: true);
+        var agent = await StaffAsync(host, "1", admin: false);
+        var secret = await EnrolAsync(host, "1");
+        var (others, own) = await host.QueryAsync(async db =>
+        {
+            async Task<string> SeedAsync(string requester)
+            {
+                var ticket = new Ticket { Reference = "ESC-" + requester, Subject = "Subject", RequesterId = requester };
+                db.Tickets.Add(ticket);
+                await db.SaveChangesAsync();
+                var attachment = new Attachment
+                {
+                    AttachableType = "ticket", AttachableId = ticket.Id, Filename = "a.pdf", Disk = "s3", Path = "https://cdn.example.com/a.pdf",
+                };
+                db.Attachments.Add(attachment);
+                await db.SaveChangesAsync();
+                return $"/support/attachments/{attachment.Id}/download";
+            }
+
+            return (await SeedAsync("customer"), await SeedAsync("1"));
+        });
+
+        var sent = await agent.GetAsync(others);
+        Assert.Equal(HttpStatusCode.Found, sent.StatusCode);
+        Assert.Equal("/support/two-factor/challenge", sent.Headers.Location!.ToString());
+        var json = new HttpRequestMessage(HttpMethod.Get, others);
+        json.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.SendAsync(json)).StatusCode);
+
+        // A ticket the user requested stays open to them, as to any customer.
+        Assert.Equal("https://cdn.example.com/a.pdf", (await agent.GetAsync(own)).Headers.Location!.ToString());
+
+        var passed = await agent.PostAsync("/support/two-factor/challenge", new { code = NextCode(secret) });
+        Assert.Equal(others, passed.Headers.Location!.ToString());
+        Assert.Equal("https://cdn.example.com/a.pdf", (await agent.GetAsync(others)).Headers.Location!.ToString());
+    }
+
+    [Fact]
     public async Task On_ARecoveryCodePassesOnce()
     {
         await using var host = await StartAsync(on: true);
@@ -267,6 +307,21 @@ public class TwoFactorTests
 
         Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(DisablePath, new { code = NextCode(secret) })).StatusCode);
         Assert.False(await host.QueryAsync(db => db.TwoFactors.AnyAsync(t => t.UserId == "1")));
+    }
+
+    [Theory]
+    [InlineData("123", "The code field must be 6 characters.")]
+    [InlineData("000000", "Invalid verification code.")]
+    public async Task On_AWrongConfirmCodeIsShownOnTheEnrolmentPage(string code, string message)
+    {
+        await using var host = await StartAsync(on: true);
+        var agent = await StaffAsync(host, "1", admin: false);
+        await agent.PostAsync(EnrolmentPath + "/setup", new { });
+
+        // Without a Referer header, as with a strict referrer policy.
+        var refused = await agent.PostAsync(EnrolmentPath + "/confirm", new { code });
+        Assert.Equal(EnrolmentPath, refused.Headers.Location!.ToString());
+        Assert.Equal(message, (await agent.PageAsync(EnrolmentPath)).GetProperty("props").GetProperty("errors").GetProperty("code").GetString());
     }
 
     private const string EnrolmentPath = "/support/admin/settings/two-factor";

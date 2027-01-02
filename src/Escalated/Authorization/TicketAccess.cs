@@ -133,6 +133,13 @@ public sealed class TicketAccess
         return await ForUserAsync(user, () => db.Tickets.AsNoTracking().AnyAsync(t => t.Id == ticketId && (staff || t.RequesterId == id), ct), ct);
     }
 
+    /// <summary>
+    /// Whether the ticket may be given to the user: they may see it, and are not known to have left
+    /// the staff (<see cref="HasLeftStaffAsync"/>), as a stored rule or a routing table may not know.
+    /// </summary>
+    public async Task<bool> MayBeAssignedAsync(string userId, int ticketId, CancellationToken ct = default) =>
+        !await HasLeftStaffAsync(userId) && await AgentCanViewAsync(userId, ticketId, ct);
+
     public async Task<bool> AgentCanViewAsync(string userId, int ticketId, CancellationToken ct = default)
     {
         if (!IsRestricted) return true;
