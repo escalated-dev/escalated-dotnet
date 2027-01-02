@@ -137,14 +137,34 @@ public sealed class TicketAccess
     /// Whether the ticket may be given to the user: they may see it, and are not known to have left
     /// the staff (<see cref="HasLeftStaffAsync"/>), as a stored rule or a routing table may not know.
     /// </summary>
-    public async Task<bool> MayBeAssignedAsync(string userId, int ticketId, CancellationToken ct = default) =>
-        !await HasLeftStaffAsync(userId) && await AgentCanViewAsync(userId, ticketId, ct);
+    public Task<bool> MayBeAssignedAsync(string userId, int ticketId, CancellationToken ct = default) =>
+        MayBeAssignedAsync(userId, ticketId, ct, departmentId: null);
 
-    public async Task<bool> AgentCanViewAsync(string userId, int ticketId, CancellationToken ct = default)
+    /// <summary>As above, for a ticket that is about to move to <paramref name="departmentId"/>.</summary>
+    internal async Task<bool> MayBeAssignedAsync(string userId, int ticketId, CancellationToken ct, int? departmentId) =>
+        !await HasLeftStaffAsync(userId) && await AgentCanViewAsync(userId, ticketId, ct, departmentId);
+
+    public Task<bool> AgentCanViewAsync(string userId, int ticketId, CancellationToken ct = default) =>
+        AgentCanViewAsync(userId, ticketId, ct, departmentId: null);
+
+    private async Task<bool> AgentCanViewAsync(string userId, int ticketId, CancellationToken ct, int? departmentId)
     {
         if (!IsRestricted) return true;
         var user = await PrincipalAsync(userId);
         if (!await IsAdminAsync(user) && !await IsAgentAsync(user)) return false;
-        return await CanViewAsync(user, ticketId, ct);
+        if (departmentId is null) return await CanViewAsync(user, ticketId, ct);
+
+        // Every limit but the department is asked of the ticket as it is stored.
+        return await ForUserAsync(user, async () =>
+        {
+            var actor = TicketAccessScope.Current;
+            if (actor is { DepartmentRestricted: true })
+            {
+                if (!await db.DepartmentAgents.AnyAsync(a => a.DepartmentId == departmentId && a.AgentId == actor.UserId, ct)) return false;
+                actor = actor with { DepartmentRestricted = false };
+            }
+
+            return await TicketAccessScope.RunAsync(actor, () => db.Tickets.AsNoTracking().AnyAsync(t => t.Id == ticketId, ct));
+        }, ct);
     }
 }
