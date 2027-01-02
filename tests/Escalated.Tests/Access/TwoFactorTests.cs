@@ -261,13 +261,21 @@ public class TwoFactorTests
         var page = (await agent.GetAsync(download)).Headers.Location!.ToString();
         var shown = await agent.PageAsync(page);
         Assert.Equal(enrolled ? "Escalated/Auth/TwoFactorChallenge" : "Escalated/Admin/Settings/TwoFactor", shown.GetProperty("component").GetString());
+        // The addresses that the page itself is given for its forms.
+        var html = await (await agent.SendAsync(new HttpRequestMessage(HttpMethod.Get, page) { Headers = { { "Accept", "text/html" } } })).Content.ReadAsStringAsync();
+        string Route(string name) => Regex.Match(html, "\"" + Regex.Escape(name) + "\":\"([^\"]+)\"").Groups[1].Value;
         if (secret is null)
         {
-            await agent.PostAsync(page + "/setup", new { });
-            var refused = await agent.PostAsync(page + "/confirm", new { code = "123" });
+            Assert.Equal(page, Route("escalated.admin.two-factor.index"));
+            Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(Route("escalated.admin.two-factor.setup"), new { })).StatusCode);
+            var refused = await agent.PostAsync(Route("escalated.admin.two-factor.confirm"), new { code = "123" });
             Assert.Equal(page, refused.Headers.Location!.ToString());
+            Assert.Equal(HttpStatusCode.SeeOther, (await agent.PostAsync(Route("escalated.admin.two-factor.disable"), new { })).StatusCode);
             return;
         }
+
+        Assert.Equal(page, Route("escalated.two-factor.challenge"));
+        Assert.Equal(page, Route("escalated.two-factor.verify"));
 
         var action = new Uri(shown.GetProperty("props").GetProperty("action").GetString()!).AbsolutePath;
         Assert.Equal(page, (await agent.PostAsync(action, new { code = WrongCode(secret) })).Headers.Location!.ToString());
