@@ -225,18 +225,17 @@ public class RuleAssigneeTests
         await AddRulesAsync(host,
             """[{"type":"change_priority","value":"low"}]""",
             $$"""[{"type":"assign_to","value":"{{Agent}}"}]""");
-        await host.SeedAsync(async db =>
-        {
-            var type = db.Model.FindEntityType(typeof(Ticket))!;
-            var table = type.GetTableName();
-            var priority = type.FindProperty(nameof(Ticket.Priority))!.GetColumnName();
-#pragma warning disable EF1002 // Names from the model, no input.
-            await db.Database.ExecuteSqlRawAsync(
-                $"CREATE TRIGGER refuse_priority BEFORE UPDATE ON \"{table}\" WHEN NEW.\"{priority}\" <> OLD.\"{priority}\" BEGIN SELECT RAISE(ABORT, 'refused'); END");
-#pragma warning restore EF1002
-        });
 
         using var scope = host.Services.CreateScope();
+        // Any save that still holds the first rule's change fails.
+        var context = scope.ServiceProvider.GetRequiredService<Data.EscalatedDbContext>();
+        context.SavingChanges += (_, _) =>
+        {
+            if (context.ChangeTracker.Entries<Ticket>().Any(e => e.Entity.Priority == Enums.TicketPriority.Low))
+            {
+                throw new DbUpdateException("refused");
+            }
+        };
         await scope.ServiceProvider.GetRequiredService<EscalationService>().EvaluateRulesAsync();
 
         Assert.Equal(Agent, await AssigneeAsync(host, id));
