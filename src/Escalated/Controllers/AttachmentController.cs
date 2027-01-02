@@ -47,7 +47,7 @@ public class AttachmentController : ControllerBase
             if (_twoFactor is not null && this.CurrentUserId() is { } staffId
                 && await TwoFactorSession.PendingAsync(HttpContext, _twoFactor, staffId) is { } pending)
             {
-                return RequireTwoFactorFilter.Refusal(HttpContext, "/" + _options.RoutePrefix.Trim('/'), pending);
+                return RequireTwoFactorFilter.Refusal(HttpContext, pending);
             }
         }
 

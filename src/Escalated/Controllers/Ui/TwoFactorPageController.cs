@@ -47,7 +47,7 @@ public class TwoFactorPageController : ControllerBase
     }
 
     private string Prefix => "/" + _options.RoutePrefix.Trim('/');
-    private string EnrolmentPage => Prefix + "/admin/settings/two-factor";
+    private string EnrolmentPage => TwoFactorSession.EnrolmentPath(HttpContext);
 
     // --- Enrolment ---
 
@@ -168,7 +168,7 @@ public class TwoFactorPageController : ControllerBase
 
         return UiResults.Render("Escalated/Auth/TwoFactorChallenge", new
         {
-            action = $"{Request.Scheme}://{Request.Host}{Request.PathBase}{Prefix}/two-factor/challenge",
+            action = $"{Request.Scheme}://{Request.Host}{TwoFactorSession.ChallengePath(HttpContext)}",
             error = string.Empty,
         });
     }
@@ -264,7 +264,7 @@ public class TwoFactorPageController : ControllerBase
         UiResults.Back(HttpContext, EnrolmentPage, errors: new Dictionary<string, string> { [field] = message });
 
     private UiRedirectResult Invalid(string field, string message) =>
-        UiResults.Back(HttpContext, Prefix + "/two-factor/challenge", errors: new Dictionary<string, string> { [field] = message });
+        UiResults.Back(HttpContext, TwoFactorSession.ChallengePath(HttpContext), errors: new Dictionary<string, string> { [field] = message });
 }
 
 /// <summary>The throttle the challenge and disable share: 5 attempts per user per minute.</summary>
