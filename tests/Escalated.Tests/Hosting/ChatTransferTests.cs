@@ -378,6 +378,14 @@ public class ChatTransferTests
             db.DepartmentAgents.Add(new DepartmentAgent { DepartmentId = sales, AgentId = "routed" });
             db.ChatRoutingRules.Add(new ChatRoutingRule { Name = "Sales", DepartmentId = sales, AgentId = "routed", IsActive = true });
             db.AgentProfiles.Add(new AgentProfile { UserId = "routed", ChatStatus = "online" });
+            db.Workflows.Add(new Workflow
+            {
+                Name = "On transfer",
+                TriggerEvent = "chat.transferred",
+                Conditions = "{}",
+                Actions = """[{"type":"add_note","value":"transferred"}]""",
+                IsActive = true,
+            });
             await db.SaveChangesAsync();
         });
         var session = await ActiveChatAsync(host, billing);
@@ -391,6 +399,7 @@ public class ChatTransferTests
         var ticket = await TicketAsync(host, session.TicketId);
         Assert.Equal((fails ? null : "routed", (int?)sales), (ticket.AssignedTo, ticket.DepartmentId));
         Assert.Single(await DeliveriesAsync(host, "chat.transferred"));
+        Assert.Equal(1, await host.QueryAsync(db => db.Replies.CountAsync(r => r.TicketId == session.TicketId && r.Body == "transferred")));
 
         // A new chat waits just the same, with its one ticket.
         using var scope = host.Services.CreateScope();
