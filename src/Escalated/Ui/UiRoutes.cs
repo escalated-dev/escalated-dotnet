@@ -127,12 +127,13 @@ public static class UiRoutes
         ["escalated.admin.settings.mcp"] = "{prefix}/admin/settings/mcp",
         ["escalated.admin.settings.mcp.update"] = "{prefix}/admin/settings/mcp",
         // Two-factor enrolment and the challenge (ADR 2026-10-29-configurable-access-features).
-        ["escalated.admin.two-factor.index"] = "{prefix}/admin/settings/two-factor",
-        ["escalated.admin.two-factor.setup"] = "{prefix}/admin/settings/two-factor/setup",
-        ["escalated.admin.two-factor.confirm"] = "{prefix}/admin/settings/two-factor/confirm",
-        ["escalated.admin.two-factor.disable"] = "{prefix}/admin/settings/two-factor/disable",
-        ["escalated.two-factor.challenge"] = "{prefix}/two-factor/challenge",
-        ["escalated.two-factor.verify"] = "{prefix}/two-factor/challenge",
+        // TwoFactorPageController answers at /support whatever the route prefix.
+        ["escalated.admin.two-factor.index"] = "support/admin/settings/two-factor",
+        ["escalated.admin.two-factor.setup"] = "support/admin/settings/two-factor/setup",
+        ["escalated.admin.two-factor.confirm"] = "support/admin/settings/two-factor/confirm",
+        ["escalated.admin.two-factor.disable"] = "support/admin/settings/two-factor/disable",
+        ["escalated.two-factor.challenge"] = "support/two-factor/challenge",
+        ["escalated.two-factor.verify"] = "support/two-factor/challenge",
         // Single sign-on.
         ["escalated.admin.settings.sso"] = "{prefix}/admin/settings/sso",
         ["escalated.admin.settings.sso.update"] = "{prefix}/admin/settings/sso",
