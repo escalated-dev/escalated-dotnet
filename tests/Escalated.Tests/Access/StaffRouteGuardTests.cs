@@ -2,8 +2,11 @@ using System.Reflection;
 using System.Security.Claims;
 using Escalated.Authorization;
 using Escalated.Configuration;
+using Escalated.Controllers.Api;
 using Escalated.Controllers.Ui;
 using Escalated.Data;
+using Escalated.Middleware;
+using Escalated.Models;
 using Escalated.Services;
 using Escalated.Tests.Hosting;
 using Microsoft.AspNetCore.Authorization;
@@ -146,6 +149,39 @@ public class StaffRouteGuardTests
         Assert.Equal(new[] { "ticket.view" }, RoutePermissions.Mapped("GET", template!));
     }
 
+    /// <summary>
+    /// The staff API takes a token, and a browser's sign-in says nothing about it. With a real one,
+    /// the permissions of its owner decide.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Prefixes))]
+    public async Task RolesAndPermissions_GuardTheStaffApiForATokensOwner(string prefix)
+    {
+        foreach (var on in new[] { true, false })
+        {
+            await using var host = await StartAsync(prefix, rolesPermissions: on);
+            await host.SeedAsync(async db =>
+            {
+                db.ApiTokens.Add(new ApiToken
+                {
+                    TokenableId = 1,
+                    TokenableType = "User",
+                    Name = "cli",
+                    Abilities = """["agent","admin"]""",
+                    TokenHash = ApiTokenAuthMiddleware.ComputeSha256("staff-token"),
+                });
+                await db.SaveChangesAsync();
+            });
+
+            var answers = (await AnswersAsync(host, typeof(StaffController), "staff-token"))
+                .Select(a => (Name: $"{a.Item3} {a.Item1.RoutePattern.RawText} ({Name(a.Item2)})", Action: a.Item2.ActionName, Status: a.Item4)).ToList();
+
+            // A token is validated for its owner whatever they may do. Without the switch every token passes.
+            Assert.True(answers.Count > 10, $"only {answers.Count} staff API endpoints found");
+            Assert.Empty(answers.Where(a => a.Status != (on && a.Action != nameof(StaffController.Validate) ? 403 : Reached)));
+        }
+    }
+
     /// <summary>Whether the endpoint is for staff, from its policy. Anything not open to customers or guests is.</summary>
     private static bool IsStaff(RouteEndpoint endpoint, ControllerActionDescriptor action)
     {
@@ -157,7 +193,7 @@ public class StaffRouteGuardTests
 
     private static string Name(ControllerActionDescriptor action) => action.ControllerName + "." + action.ActionName;
 
-    private static async Task<EscalatedTestHost> StartAsync(string prefix)
+    private static async Task<EscalatedTestHost> StartAsync(string prefix, bool rolesPermissions = true)
     {
         var host = await EscalatedTestHost.StartAsync(
             options =>
@@ -166,7 +202,8 @@ public class StaffRouteGuardTests
                 options.EnableNewsletters = true;
                 options.Ui.Embed.Enabled = prefix == Embedded;
                 if (prefix != HostConvention) options.RoutePrefix = prefix == Embedded ? "helpdesk" : prefix;
-                options.Access.TwoFactor = options.Access.RolesPermissions = options.Access.Sso = true;
+                options.Access.TwoFactor = options.Access.Sso = true;
+                options.Access.RolesPermissions = rolesPermissions;
             },
             services => services.Configure<MvcOptions>(mvc =>
             {
@@ -198,7 +235,8 @@ public class StaffRouteGuardTests
         Assert.NotNull(await service.ConfirmAsync("1", TwoFactorService.CodeAt(secret, DateTime.UtcNow)));
     }
 
-    private static async Task<List<(RouteEndpoint, ControllerActionDescriptor, string, int)>> AnswersAsync(EscalatedTestHost host)
+    private static async Task<List<(RouteEndpoint, ControllerActionDescriptor, string, int)>> AnswersAsync(
+        EscalatedTestHost host, Type? controller = null, string? token = null)
     {
         var client = host.ClientFor("1");
         var answers = new List<(RouteEndpoint, ControllerActionDescriptor, string, int)>();
@@ -207,7 +245,8 @@ public class StaffRouteGuardTests
         {
             if (endpoints[i] is not RouteEndpoint endpoint
                 || endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() is not { } action
-                || action.ControllerTypeInfo.Assembly != typeof(EscalatedDbContext).Assembly)
+                || action.ControllerTypeInfo.Assembly != typeof(EscalatedDbContext).Assembly
+                || (controller is not null && action.ControllerTypeInfo != controller))
             {
                 continue;
             }
@@ -216,6 +255,7 @@ public class StaffRouteGuardTests
             {
                 var request = new HttpRequestMessage(new HttpMethod(method), "/any");
                 request.Headers.Add("X-Test-Endpoint", i.ToString());
+                if (token is not null) request.Headers.Authorization = new("Bearer", token);
                 answers.Add((endpoint, action, method, (int)(await client.SendAsync(request)).StatusCode));
             }
         }
