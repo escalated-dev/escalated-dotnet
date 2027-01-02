@@ -162,34 +162,40 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
         switch (await TwoFactorSession.PendingAsync(http, _twoFactor, userId, http.RequestAborted))
         {
             case "challenge":
-                Deny(context, root + "/two-factor/challenge", "Two-factor authentication is required.", script);
+                context.Result = Refusal(http, root, "challenge", script);
                 return;
             case "enrol" when !RoutePermissions.Under(template, "/P/admin/settings/two-factor"):
-                Deny(context, root + "/admin/settings/two-factor", "Set up two-factor authentication to continue.", script);
+                context.Result = Refusal(http, root, "enrol", script);
                 return;
         }
 
         await next();
     }
 
-    private static void Deny(Microsoft.AspNetCore.Mvc.Filters.ResourceExecutingContext context, string location, string message, bool script)
+    /// <summary>
+    /// The answer to a staff request with a <paramref name="pending"/> step
+    /// (<see cref="TwoFactorSession.PendingAsync"/>): 403 for a script or JSON client, else a redirect to that step.
+    /// </summary>
+    internal static Microsoft.AspNetCore.Mvc.IActionResult Refusal(HttpContext http, string root, string pending, bool script = false)
     {
-        var request = context.HttpContext.Request;
+        var (location, message) = pending == "challenge"
+            ? (root + "/two-factor/challenge", "Two-factor authentication is required.")
+            : (root + "/admin/settings/two-factor", "Set up two-factor authentication to continue.");
+        var request = http.Request;
         var json = script || !Ui.InertiaHeaders.IsInertia(request)
             && request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
         if (json)
         {
-            context.Result = new Microsoft.AspNetCore.Mvc.ObjectResult(new { message, two_factor_required = true }) { StatusCode = 403 };
-            return;
+            return new Microsoft.AspNetCore.Mvc.ObjectResult(new { message, two_factor_required = true }) { StatusCode = 403 };
         }
 
         var get = HttpMethods.IsGet(request.Method);
         if (get)
         {
-            TwoFactorSession.RememberIntended(context.HttpContext, request.PathBase + request.Path + request.QueryString);
+            TwoFactorSession.RememberIntended(http, request.PathBase + request.Path + request.QueryString);
         }
 
-        context.HttpContext.Response.Headers.Location = request.PathBase + location;
-        context.Result = new Microsoft.AspNetCore.Mvc.StatusCodeResult(get ? StatusCodes.Status302Found : StatusCodes.Status303SeeOther);
+        http.Response.Headers.Location = request.PathBase + location;
+        return new Microsoft.AspNetCore.Mvc.StatusCodeResult(get ? StatusCodes.Status302Found : StatusCodes.Status303SeeOther);
     }
 }

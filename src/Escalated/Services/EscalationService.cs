@@ -1,9 +1,11 @@
 using System.Text.Json;
+using Escalated.Authorization;
 using Escalated.Data;
 using Escalated.Enums;
 using Escalated.Events;
 using Escalated.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Escalated.Services;
 
@@ -13,10 +15,13 @@ public class EscalationService
     private readonly TicketService _ticketService;
     private readonly AssignmentService _assignmentService;
     private readonly IEscalatedEventDispatcher _events;
+    private readonly ILogger<EscalationService>? _logger;
 
     public EscalationService(EscalatedDbContext db, TicketService ticketService,
-        AssignmentService assignmentService, IEscalatedEventDispatcher events)
+        AssignmentService assignmentService, IEscalatedEventDispatcher events,
+        ILogger<EscalationService>? logger = null)
     {
+        _logger = logger;
         _db = db;
         _ticketService = ticketService;
         _assignmentService = assignmentService;
@@ -40,11 +45,19 @@ public class EscalationService
 
         foreach (var rule in rules)
         {
-            var tickets = await FindMatchingTicketsAsync(rule, ct);
-            foreach (var ticket in tickets)
+            try
             {
-                await ExecuteActionsAsync(ticket, rule, ct);
-                escalated++;
+                var tickets = await FindMatchingTicketsAsync(rule, ct);
+                foreach (var ticket in tickets)
+                {
+                    await ExecuteActionsAsync(ticket, rule, ct);
+                    escalated++;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A stored value that cannot be read: the other rules still get their turn.
+                _logger?.LogWarning(ex, "Escalation rule {RuleId} could not be run", rule.Id);
             }
         }
 
@@ -106,10 +119,19 @@ public class EscalationService
                     await _ticketService.ChangePriorityAsync(ticket, TicketPriorityExtensions.Parse(value), null, ct);
                     break;
                 case "assign_to":
-                    await _assignmentService.AssignAsync(ticket, value, null, ct);
+                    try
+                    {
+                        await _assignmentService.AssignAsync(ticket, value, null, ct);
+                    }
+                    catch (TicketAccessDeniedException)
+                    {
+                        // The other steps, and the other tickets, still get their turn.
+                        _logger?.LogWarning("Escalation rule {RuleId} did not assign ticket {TicketId}: user {AgentId} is no longer staff or cannot see it",
+                            rule.Id, ticket.Id, value);
+                    }
                     break;
-                case "change_department":
-                    await _ticketService.ChangeDepartmentAsync(ticket, int.Parse(value), null, ct);
+                case "change_department" when int.TryParse(value, out var departmentId):
+                    await _ticketService.ChangeDepartmentAsync(ticket, departmentId, null, ct);
                     break;
             }
         }
