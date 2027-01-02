@@ -92,12 +92,12 @@ public class ChatSessionService
             _db.Tickets.Update(ticket);
         }
         await _db.SaveChangesAsync(ct);
-        if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, ticket.Id, ct)))
+        if (await RoutedAgentAsync(route.AgentId, ticket.Id, ct) is { } routedTo)
         {
-            session.AgentId = route.AgentId;
+            session.AgentId = routedTo;
             session.Status = "active";
             session.AcceptedAt = DateTime.UtcNow;
-            ticket.AssignedTo = route.AgentId;
+            ticket.AssignedTo = routedTo;
             _db.Tickets.Update(ticket);
         }
 
@@ -133,6 +133,27 @@ public class ChatSessionService
 
         if (_access is not null && !await _access.AgentCanViewAsync(agentId, session.TicketId, ct)) throw new TicketAccessDeniedException();
 
+        return await ClaimWaitingAsync(session, agentId, ct);
+    }
+
+    /// <summary>The agent routing chose when the chat may go to them. When that cannot be found out, the chat waits.</summary>
+    private async Task<string?> RoutedAgentAsync(string? agentId, int ticketId, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(agentId)) return null;
+        try
+        {
+            return _access is null || await _access.MayBeAssignedAsync(agentId, ticketId, ct) ? agentId : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger?.LogWarning(ex, "The chat of ticket {TicketId} waits: the agent routing chose could not be checked", ticketId);
+            return null;
+        }
+    }
+
+    /// <summary>Gives a waiting chat to an agent who has been checked.</summary>
+    private async Task<ChatSession> ClaimWaitingAsync(ChatSession session, string agentId, CancellationToken ct)
+    {
         // Two agents may both have read it as waiting: only the one whose update still finds it so gets
         // the chat. The ticket is assigned with it or not at all.
         // In whole microseconds, which every database keeps: a commit without an answer is known by it.
@@ -261,8 +282,7 @@ public class ChatSessionService
             try
             {
                 var route = await _routing.ResolveAsync(toDepartmentId, ct);
-                if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, ticket.Id, ct)))
-                    routedTo = route.AgentId;
+                routedTo = await RoutedAgentAsync(route.AgentId, ticket.Id, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -272,17 +292,20 @@ public class ChatSessionService
 
             if (routedTo is not null)
             {
-                try
+                // Who transfers the chat may not see it in its new department.
+                session = await TicketAccessScope.WithoutVisibilityAsync(async () =>
                 {
-                    // Who transfers the chat may not see it in its new department.
-                    session = await TicketAccessScope.WithoutVisibilityAsync(() => AcceptAsync(session.Id, routedTo, ct));
-                }
-                catch (ChatTakenException)
-                {
-                    // Someone took it from the queue first. The transfer itself is done: answer with the chat as it is now.
-                    if (await FindByIdAsync(session.Id, ct) is not { } current) throw;
-                    session = current;
-                }
+                    try
+                    {
+                        return await ClaimWaitingAsync(session, routedTo, ct);
+                    }
+                    catch (ChatTakenException)
+                    {
+                        // Someone took it from the queue first. The transfer itself is done: answer with the chat as it is now.
+                        if (await FindByIdAsync(session.Id, ct) is not { } current) throw;
+                        return current;
+                    }
+                });
             }
         }
 
