@@ -161,26 +161,35 @@ public sealed class RequireTwoFactorFilter : Microsoft.AspNetCore.Mvc.Filters.IA
         var template = RoutePermissions.Template(context.ActionDescriptor, _options.Value.RoutePrefix);
         var http = context.HttpContext;
         var userId = EscalatedUser.ResolveId(http.User, _options.Value);
-        if (template is null || userId is null || !Guarded.Any(prefix => RoutePermissions.Under(template, prefix)))
+        if (userId is null || !Guards(context.ActionDescriptor, template))
         {
             await next();
             return;
         }
 
         // Only scripts call a plugin endpoint: they are told, never redirected.
-        var script = RoutePermissions.Under(template, PluginEndpoints);
+        var script = template is not null && RoutePermissions.Under(template, PluginEndpoints);
         switch (await TwoFactorSession.PendingAsync(http, _twoFactor, userId, http.RequestAborted))
         {
             case "challenge":
                 context.Result = Refusal(http, "challenge", script);
                 return;
-            case "enrol" when !RoutePermissions.Under(template, "/P/admin/settings/two-factor"):
+            case "enrol" when template is null || !RoutePermissions.Under(template, "/P/admin/settings/two-factor"):
                 context.Result = Refusal(http, "enrol", script);
                 return;
         }
 
         await next();
     }
+
+    /// <summary>
+    /// Every staff action of Escalated's but the staff API, which takes a token and has no browser
+    /// session; and the host's own actions at a guarded address.
+    /// </summary>
+    private static bool Guards(Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor action, string? template) =>
+        (template is not null && Guarded.Any(prefix => RoutePermissions.Under(template, prefix)))
+        || (RoutePermissions.IsOwn(action) && RoutePermissions.IsStaffAction(action, template)
+            && !(template is not null && RoutePermissions.Under(template, "/P/api/v1")));
 
     /// <summary>
     /// The answer to a staff request with a <paramref name="pending"/> step
