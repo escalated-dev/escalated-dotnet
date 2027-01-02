@@ -54,7 +54,7 @@ public class AutomationRunner
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // A stored value that cannot be read or saved: nothing of this automation is kept,
+                // A stored value that cannot be read, or a step or save that fails: nothing of this automation is kept,
                 // and the other automations still get their turn.
                 _db.ChangeTracker.Clear();
                 _logger.LogWarning(ex, "Automation {AutomationId} could not be run", automation.Id);
@@ -157,72 +157,64 @@ public class AutomationRunner
             var type = action.GetValueOrDefault("type", "");
             var value = action.GetValueOrDefault("value", "");
 
-            try
+            switch (type)
             {
-                switch (type)
-                {
-                    case "change_status":
-                        ticket.Status = TicketStatusExtensions.Parse(value);
-                        ticket.UpdatedAt = DateTime.UtcNow;
-                        _db.Tickets.Update(ticket);
+                case "change_status":
+                    ticket.Status = TicketStatusExtensions.Parse(value);
+                    ticket.UpdatedAt = DateTime.UtcNow;
+                    _db.Tickets.Update(ticket);
+                    break;
+                case "assign":
+                    if (_access is not null && !await _access.MayBeAssignedAsync(value, ticket.Id, ct))
+                    {
+                        _logger.LogWarning("Automation {AutomationId} did not assign ticket {TicketId}: user {AgentId} is no longer staff or cannot see it",
+                            automation.Id, ticket.Id, value);
                         break;
-                    case "assign":
-                        if (_access is not null && !await _access.MayBeAssignedAsync(value, ticket.Id, ct))
-                        {
-                            _logger.LogWarning("Automation {AutomationId} did not assign ticket {TicketId}: user {AgentId} is no longer staff or cannot see it",
-                                automation.Id, ticket.Id, value);
-                            break;
-                        }
+                    }
 
-                        ticket.AssignedTo = value;
+                    ticket.AssignedTo = value;
+                    ticket.UpdatedAt = DateTime.UtcNow;
+                    _db.Tickets.Update(ticket);
+                    break;
+                case "add_tag":
+                    var tag = await _db.Tags.FirstOrDefaultAsync(t => t.Name == value, ct);
+                    if (tag != null)
+                    {
+                        var exists = await _db.TicketTags.AnyAsync(
+                            tt => tt.TicketId == ticket.Id && tt.TagId == tag.Id, ct);
+                        if (!exists)
+                            _db.TicketTags.Add(new TicketTag { TicketId = ticket.Id, TagId = tag.Id });
+                    }
+                    break;
+                case "change_priority":
+                    ticket.Priority = TicketPriorityExtensions.Parse(value);
+                    ticket.UpdatedAt = DateTime.UtcNow;
+                    _db.Tickets.Update(ticket);
+                    break;
+                case "add_note":
+                    _db.Replies.Add(new Reply
+                    {
+                        TicketId = ticket.Id,
+                        Body = value,
+                        IsInternalNote = true,
+                        Type = "note",
+                        Metadata = JsonSerializer.Serialize(new
+                        {
+                            system_note = true,
+                            automation_id = automation.Id
+                        }),
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    });
+                    break;
+                case "set_ticket_type":
+                    if (Ticket.ValidTypes.Contains(value))
+                    {
+                        ticket.TicketType = value;
                         ticket.UpdatedAt = DateTime.UtcNow;
                         _db.Tickets.Update(ticket);
-                        break;
-                    case "add_tag":
-                        var tag = await _db.Tags.FirstOrDefaultAsync(t => t.Name == value, ct);
-                        if (tag != null)
-                        {
-                            var exists = await _db.TicketTags.AnyAsync(
-                                tt => tt.TicketId == ticket.Id && tt.TagId == tag.Id, ct);
-                            if (!exists)
-                                _db.TicketTags.Add(new TicketTag { TicketId = ticket.Id, TagId = tag.Id });
-                        }
-                        break;
-                    case "change_priority":
-                        ticket.Priority = TicketPriorityExtensions.Parse(value);
-                        ticket.UpdatedAt = DateTime.UtcNow;
-                        _db.Tickets.Update(ticket);
-                        break;
-                    case "add_note":
-                        _db.Replies.Add(new Reply
-                        {
-                            TicketId = ticket.Id,
-                            Body = value,
-                            IsInternalNote = true,
-                            Type = "note",
-                            Metadata = JsonSerializer.Serialize(new
-                            {
-                                system_note = true,
-                                automation_id = automation.Id
-                            }),
-                            CreatedAt = DateTime.UtcNow,
-                            UpdatedAt = DateTime.UtcNow
-                        });
-                        break;
-                    case "set_ticket_type":
-                        if (Ticket.ValidTypes.Contains(value))
-                        {
-                            ticket.TicketType = value;
-                            ticket.UpdatedAt = DateTime.UtcNow;
-                            _db.Tickets.Update(ticket);
-                        }
-                        break;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning("Automation action failed: automation={AutomationId}, ticket={TicketId}, action={Action}: {Error}",
-                    automation.Id, ticket.Id, type, ex.Message);
+                    }
+                    break;
             }
         }
     }

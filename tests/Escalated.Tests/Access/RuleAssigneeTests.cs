@@ -262,6 +262,27 @@ public class RuleAssigneeTests
     }
 
     [Fact]
+    public async Task AnAutomationWithAStepThatFailsIsUndone()
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options => options.TicketAccessUserResolver = _ =>
+            throw new InvalidOperationException("The host's user store is down."));
+        await host.SeedAsync(async db =>
+        {
+            db.Tickets.Add(new Ticket { Reference = "ESC-1", Subject = "Subject", RequesterId = "customer" });
+            db.Automations.AddRange(
+                new Automation { Name = "Failing", Position = 1, Actions = """[{"type":"add_note","value":"Failing"},{"type":"assign","value":"1"}]""" },
+                new Automation { Name = "Good", Position = 2, Actions = """[{"type":"add_note","value":"Good"}]""" });
+            await db.SaveChangesAsync();
+        });
+
+        using var scope = host.Services.CreateScope();
+        Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AutomationRunner>().RunAsync());
+
+        Assert.Equal("Good", await host.QueryAsync(db => db.Replies.Select(r => r.Body).SingleAsync()));
+        Assert.Equal("Good", await host.QueryAsync(db => db.Automations.Where(a => a.LastRunAt != null).Select(a => a.Name).SingleAsync()));
+    }
+
+    [Fact]
     public async Task AutoAssignmentPassesOverSomebodyWhoLeft()
     {
         var (host, id) = await StartAsync();
