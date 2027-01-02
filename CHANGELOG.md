@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.22] - 2027-01-01
+
 ### Security
 
 - Two-factor and roles and permissions guard every admin and agent page and endpoint, whatever
