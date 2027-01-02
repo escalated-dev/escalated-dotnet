@@ -282,6 +282,35 @@ public class RuleAssigneeTests
         Assert.Equal("Good", await host.QueryAsync(db => db.Automations.Where(a => a.LastRunAt != null).Select(a => a.Name).SingleAsync()));
     }
 
+    [Theory]
+    [InlineData("agent")]
+    [InlineData("admin")]
+    public async Task ABulkAssignmentToSomebodyWhoLeftIsReported(string area)
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options => options.Ui.Enabled = true);
+        await host.GrantRoleAsync(Agent, "escalated-admin");
+        await host.GrantRoleAsync(Agent, "escalated-agent");
+        var ids = await host.QueryAsync(async db =>
+        {
+            var tickets = new[] { 1, 2 }.Select(n => new Ticket { Reference = "ESC-" + n, Subject = "Subject", RequesterId = "customer" }).ToList();
+            db.Tickets.AddRange(tickets);
+            await db.SaveChangesAsync();
+            return tickets.Select(t => t.Id).ToArray();
+        });
+
+        var client = host.ClientFor(Agent);
+        var answer = await client.SendAsync(InertiaTestSupport.Visit(HttpMethod.Post, $"/support/{area}/tickets/bulk",
+            new { ticket_ids = ids, action = "assign", value = Former }));
+        Assert.Equal(System.Net.HttpStatusCode.SeeOther, answer.StatusCode);
+
+        var next = InertiaTestSupport.Visit(HttpMethod.Get, $"/support/{area}/tickets");
+        next.Headers.Add("Cookie", string.Join("; ", answer.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
+        var page = System.Text.Json.JsonDocument.Parse(await (await client.SendAsync(next)).Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("2 ticket(s) not assigned: the selected agent is no longer staff or cannot see them.",
+            page.GetProperty("props").GetProperty("flash").GetProperty("error").GetString());
+        Assert.False(await host.QueryAsync(db => db.Tickets.AnyAsync(t => t.AssignedTo != null)));
+    }
+
     [Fact]
     public async Task AutoAssignmentPassesOverSomebodyWhoLeft()
     {
