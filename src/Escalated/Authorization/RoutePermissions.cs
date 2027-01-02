@@ -81,11 +81,12 @@ public static partial class RoutePermissions
     /// controller declares, so the same entries, feature switches and two-factor rules apply at
     /// whatever address it answers: under a <c>RoutePrefix</c> or not, in an embedded admin (ADR
     /// 2026-11-05-embeddable-admin), or moved by a convention of the host. An action of the host is
-    /// read from its address. Null when there is no template; see <see cref="IsStaffAction"/>.
+    /// read from its address, and so is one on a controller of the host's that names the route itself
+    /// because the class of Escalated's it derives from has none. Null when there is no template; see <see cref="IsStaffAction"/>.
     /// </summary>
     public static string? Template(ActionDescriptor action, string routePrefix)
     {
-        if (OwnController(action) is { } controller)
+        if (OwnController(action) is { } controller && !RoutedByHost((ControllerActionDescriptor)action, controller))
         {
             return Declared.GetValue(action, _ => new DeclaredTemplate(DeclaredBy((ControllerActionDescriptor)action, controller))).Value;
         }
@@ -114,6 +115,12 @@ public static partial class RoutePermissions
 
         return null;
     }
+
+    private static bool RoutedByHost(ControllerActionDescriptor action, Type controller) =>
+        action.ControllerTypeInfo != controller && !HasRoute(controller) && HasRoute(action.ControllerTypeInfo);
+
+    private static bool HasRoute(Type controller) =>
+        controller.GetCustomAttributes(inherit: true).OfType<IRouteTemplateProvider>().Any();
 
     private static string? DeclaredBy(ControllerActionDescriptor action, Type controller)
     {
