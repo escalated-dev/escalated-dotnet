@@ -89,7 +89,7 @@ public class ChatSessionService
             _db.Tickets.Update(ticket);
         }
         await _db.SaveChangesAsync(ct);
-        if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.AgentCanViewAsync(route.AgentId, ticket.Id, ct)))
+        if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, ticket.Id, ct)))
         {
             session.AgentId = route.AgentId;
             session.Status = "active";
@@ -205,7 +205,7 @@ public class ChatSessionService
     /// </summary>
     /// <exception cref="InvalidOperationException">Unknown session.</exception>
     /// <exception cref="ChatTransferRefusedException">No target, an ended chat, an unknown
-    /// department, or (under restricted visibility) an agent who is not staff or cannot see the ticket.</exception>
+    /// department, or an agent who is not staff any more or cannot see the ticket.</exception>
     public async Task<ChatSession> TransferAsync(int sessionId, string? toAgentId, int? toDepartmentId, CancellationToken ct = default)
     {
         var session = await FindByIdAsync(sessionId, ct)
@@ -230,9 +230,8 @@ public class ChatSessionService
             await _db.SaveChangesAsync(ct);
         }
 
-        // Under restricted visibility the agent must be staff who can see the
-        // ticket in its new department (as AcceptAsync checks).
-        if (!string.IsNullOrEmpty(toAgentId) && _access is not null && !await _access.AgentCanViewAsync(toAgentId, ticket.Id, ct))
+        // The agent must be staff who can see the ticket in its new department.
+        if (!string.IsNullOrEmpty(toAgentId) && _access is not null && !await _access.MayBeAssignedAsync(toAgentId, ticket.Id, ct))
         {
             if (toDepartmentId is not null)
             {
@@ -269,7 +268,7 @@ public class ChatSessionService
         if (string.IsNullOrEmpty(toAgentId))
         {
             var route = await _routing.ResolveAsync(toDepartmentId, ct);
-            if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.AgentCanViewAsync(route.AgentId, ticket.Id, ct)))
+            if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, ticket.Id, ct)))
             {
                 try
                 {

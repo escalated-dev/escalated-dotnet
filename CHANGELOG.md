@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- While two-factor is on, staff download ticket attachments only after they have passed it, as with
+  the other staff routes. Attachments on tickets they requested themselves stay open to them.
+- A ticket or chat is no longer assigned to somebody who has left the staff, by automations,
+  workflows, escalation rules, macros, automatic assignment, chat routing or by hand. Rules log a
+  warning and go on with their other steps. With your own authorization policies this is checked
+  only when `TicketAccessUserResolver` is set.
+
+### Fixed
+
+- A wrong code while setting up two-factor returns to the setup page, with the error, also when the
+  browser sends no `Referer`. It went to the challenge page, which sent the user on to the inbox.
+- Over the limit, the newsletter unsubscribe page answers 429 with a `Retry-After` header.
+- An automation or escalation rule with a stored value that cannot be read (hours that are no
+  number, say) no longer stops the ones after it. It is logged and passed over.
+
 ## [0.2.21] - 2026-12-30
 
 ### Security

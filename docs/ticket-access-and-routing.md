@@ -26,7 +26,7 @@ builder.Services.Configure<EscalatedOptions>(options =>
 
 Use `EscalatedDbContext.DepartmentAgents` to manage `DepartmentAgent { DepartmentId, AgentId }` membership from the host's access system. In department mode, an agent with no memberships sees no tickets. Tickets without a department are also hidden. Department and account restrictions intersect. Existing admin policies grant full access. Requester ownership and guest token authentication continue to apply.
 
-The package uses its existing `escalated-agent` and `escalated-admin` authorization policies. If those policies rely on host claims, configure `TicketAccessUserResolver` to reload a current authenticated `ClaimsPrincipal` by user ID for bearer tokens, assignment, notifications, and live delivery. The default uses the package role tables. Assignees and followers who are no longer staff get no more ticket mail; with your own policies this is only checked when the resolver is set. Role, department and account changes are rechecked on subsequent requests and deliveries.
+The package uses its existing `escalated-agent` and `escalated-admin` authorization policies. If those policies rely on host claims, configure `TicketAccessUserResolver` to reload a current authenticated `ClaimsPrincipal` by user ID for bearer tokens, assignment, notifications, and live delivery. The default uses the package role tables. Tickets and chats are not assigned to people who are no longer staff, and assignees and followers who have left get no more ticket mail; with your own policies this is only checked when the resolver is set. Role, department and account changes are rechecked on subsequent requests and deliveries.
 
 ## Queries and writes
 

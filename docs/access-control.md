@@ -122,8 +122,8 @@ agent page.
   the user id, so no session middleware is needed) and returns to the page
   asked for. Failures are errors on the field sent. The challenge and `disable`
   share a limit of 5 attempts per user per minute, then 429. JSON clients get `403 {"two_factor_required": true}`. API
-  token requests are not challenged. Newsletters, plugin endpoints and the live
-  hub are covered too: staff who have not passed the challenge join no room.
+  token requests are not challenged. Newsletters, plugin endpoints, attachment
+  downloads (except on tickets the user requested) and the live hub are covered too: staff who have not passed the challenge join no room.
 - **Every new login is challenged.** A cookie-authentication sign-in or
   sign-out on any scheme clears the mark (Escalated hooks
   `CookieAuthenticationEvents`). A host that signs users in some other way

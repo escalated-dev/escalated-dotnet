@@ -2,6 +2,7 @@ using Escalated.Authorization;
 using Escalated.Configuration;
 using Escalated.Data;
 using Escalated.Models;
+using Escalated.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,18 +18,21 @@ public class AttachmentController : ControllerBase
     private readonly EscalatedDbContext _db;
     private readonly EscalatedOptions _options;
     private readonly IAuthorizationService _authorization;
+    private readonly TwoFactorService? _twoFactor;
 
     public AttachmentController(EscalatedDbContext db, IOptions<EscalatedOptions> options,
-        IAuthorizationService authorization)
+        IAuthorizationService authorization, TwoFactorService? twoFactor = null)
     {
         _db = db;
         _options = options.Value;
         _authorization = authorization;
+        _twoFactor = twoFactor;
     }
 
     /// <summary>
     /// Download an attachment by ID. Staff may download any attachment; anyone else
     /// only one on a ticket they requested, and never one on an internal note.
+    /// Staff who still have to pass two-factor get only their own, as a customer does.
     /// </summary>
     [HttpGet("{id:int}/download")]
     public async Task<IActionResult> Download(int id)
@@ -36,7 +40,16 @@ public class AttachmentController : ControllerBase
         var attachment = await _db.Attachments.FirstOrDefaultAsync(a => a.Id == id);
         if (attachment == null) return NotFound();
 
-        if (!await MayDownloadAsync(attachment)) return Forbid();
+        if (!await IsOwnAsync(attachment))
+        {
+            if (!(await _authorization.AuthorizeAsync(User, EscalatedPolicies.Agent)).Succeeded) return Forbid();
+
+            if (_twoFactor is not null && this.CurrentUserId() is { } staffId
+                && await TwoFactorSession.PendingAsync(HttpContext, _twoFactor, staffId) is { } pending)
+            {
+                return RequireTwoFactorFilter.Refusal(HttpContext, "/" + _options.RoutePrefix.Trim('/'), pending);
+            }
+        }
 
         // For local disk storage, resolve the path relative to the app's content root
         if (attachment.Disk == "local")
@@ -58,13 +71,9 @@ public class AttachmentController : ControllerBase
         return Redirect(attachment.Path);
     }
 
-    private async Task<bool> MayDownloadAsync(Attachment attachment)
+    /// <summary>Whether it is on a ticket the user requested, and not on an internal note.</summary>
+    private async Task<bool> IsOwnAsync(Attachment attachment)
     {
-        if ((await _authorization.AuthorizeAsync(User, EscalatedPolicies.Agent)).Succeeded)
-        {
-            return true;
-        }
-
         var userId = this.CurrentUserId();
         if (userId is null)
         {

@@ -298,6 +298,9 @@ public class EventVocabularyTests
                     await tickets.ChangeStatusAsync(t, TicketStatus.Closed, "1");
                     break;
                 case "ticket.unassigned":
+                    var db = s.GetRequiredService<EscalatedDbContext>();
+                    db.RoleUsers.Add(new RoleUser { UserId = "5", Role = new Role { Name = "Agent", Slug = "escalated-agent" } });
+                    await db.SaveChangesAsync();
                     await assignment.AssignAsync(t, "5", "1");
                     await assignment.UnassignAsync(t, "1");
                     break;
