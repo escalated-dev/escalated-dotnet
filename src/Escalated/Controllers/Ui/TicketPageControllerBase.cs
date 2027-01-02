@@ -144,6 +144,7 @@ public abstract class TicketPageControllerBase : ControllerBase
         var value = input.String("value");
         var causer = this.CurrentUserId();
         var done = 0;
+        var refused = 0;
 
         foreach (var id in ids)
         {
@@ -192,9 +193,15 @@ public abstract class TicketPageControllerBase : ControllerBase
             {
                 // A status this ticket cannot move to; the others still change.
             }
+            catch (TicketAccessDeniedException) when (action == "assign")
+            {
+                refused++;
+            }
         }
 
-        return UiResults.Back(HttpContext, fallback, success: $"{done} ticket(s) updated.");
+        return UiResults.Back(HttpContext, fallback,
+            success: done > 0 || refused == 0 ? $"{done} ticket(s) updated." : null,
+            error: refused > 0 ? $"{refused} ticket(s) not assigned: the selected agent is no longer staff or cannot see them." : null);
     }
 
     [HttpGet("tickets/" + Reference)]
