@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -123,48 +124,97 @@ public class StaffRouteGuardTests
         }
     }
 
-    /// <summary>A ticket area of the host's own: the base class has no route, so the host names it.</summary>
-    [Route("helpdesk/agent")]
-    private sealed class HostTicketsController(TicketPageServices services) : TicketPageControllerBase(services)
+    /// <summary>A ticket area of the host's own: the base class has no route, so the host gives it one.</summary>
+    private class HostTicketsController(TicketPageServices services) : TicketPageControllerBase(services)
     {
         protected override string Area => "agent";
         protected override string IndexComponent => "Host/Index";
         protected override string ShowComponent => "Host/Show";
+
+        [HttpGet("extra")]
+        public IActionResult Extra() => Ok();
     }
 
-    [Fact]
-    public void AHostsControllerKeepsItsOwnRouteWhenItsBaseDeclaresNone()
+    [Route("helpdesk/agent")]
+    private sealed class PrefixedTicketsController(TicketPageServices services) : HostTicketsController(services);
+
+    [Route("agent")]
+    private sealed class BareTicketsController(TicketPageServices services) : HostTicketsController(services);
+
+    /// <summary>Gives the host's controller its route, as a convention of the host's would.</summary>
+    private sealed class AreaConvention(string route) : IControllerModelConvention
     {
-        var action = new ControllerActionDescriptor
+        public void Apply(ControllerModel controller)
         {
-            ControllerTypeInfo = typeof(HostTicketsController).GetTypeInfo(),
-            MethodInfo = typeof(HostTicketsController).GetMethod("Index")!,
-            AttributeRouteInfo = new() { Template = "helpdesk/agent/tickets" },
-            EndpointMetadata = new List<object>(),
-        };
+            if (controller.ControllerType != typeof(HostTicketsController)) return;
+            controller.Selectors.Single().AttributeRouteModel = new AttributeRouteModel(new RouteAttribute(route));
+        }
+    }
 
-        var template = RoutePermissions.Template(action, "helpdesk");
+    private sealed class HostControllers(Type controller) : IApplicationFeatureProvider<ControllerFeature>
+    {
+        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
+            feature.Controllers.Add(controller.GetTypeInfo());
+    }
 
-        Assert.Equal("/P/agent/tickets", template);
-        Assert.Equal(new[] { "ticket.view" }, RoutePermissions.Mapped("GET", template!));
+    [Theory]
+    [InlineData("helpdesk", typeof(PrefixedTicketsController), null)]
+    [InlineData("", typeof(BareTicketsController), null)]
+    [InlineData("helpdesk", typeof(HostTicketsController), "helpdesk/agent")]
+    [InlineData("helpdesk", typeof(HostTicketsController), "helpdesk/admin")]
+    [InlineData("", typeof(HostTicketsController), "agent")]
+    [InlineData("helpdesk", typeof(HostTicketsController), "tenants/{tenant}/agent")]
+    [InlineData("helpdesk", typeof(HostTicketsController), "desk")]
+    public async Task AHostsTicketControllerNeedsThePermissionsOfTheTicketPages(string prefix, Type controller, string? route)
+    {
+        await using var host = await StartAsync(prefix, roles: new() { ["1"] = new[] { "ticket.view" } }, services: services =>
+        {
+            services.AddControllers().ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new HostControllers(controller)));
+            if (route is not null) services.Configure<MvcOptions>(mvc => mvc.Conventions.Add(new AreaConvention(route)));
+        });
+
+        var answers = (await AnswersAsync(host, controller)).Select(a => (a.Item3, a.Item2.ActionName, a.Item4)).ToList();
+
+        Assert.True(answers.Count > 10, $"only {answers.Count} endpoints found");
+        Assert.Equal(Reached, answers.Single(a => a.ActionName == "Index").Item3);
+        Assert.Equal(Reached, answers.Single(a => a.ActionName == "Show").Item3);
+        // An action of the host's own has no permission mapped.
+        Assert.Equal(403, answers.Single(a => a.ActionName == "Extra").Item3);
+        Assert.Equal(403, answers.Single(a => a.ActionName == "Assign").Item3);
+        Assert.Equal(403, answers.Single(a => a.ActionName == "Reply").Item3);
+
+        await host.SeedAsync(async db =>
+        {
+            db.RolePermissions.AddRange(db.Permissions.Where(p => p.Slug != "ticket.view").Select(p => p.Id).ToList()
+                .Select(id => new RolePermission { RoleId = db.Roles.Single(r => r.Slug == "test-1").Id, PermissionId = id }));
+            await db.SaveChangesAsync();
+        });
+        var refused = (await AnswersAsync(host, controller)).Where(a => a.Item4 == 403).Select(a => a.Item2.ActionName);
+        Assert.Equal(new[] { "Extra" }, refused);
     }
 
     /// <summary>
     /// The staff API takes a token, and a browser's sign-in says nothing about it. With a real one,
-    /// the permissions of its owner decide.
+    /// the permissions of its owner decide, not those of the user signed in to the browser.
     /// </summary>
     [Theory]
     [MemberData(nameof(Prefixes))]
     public async Task RolesAndPermissions_GuardTheStaffApiForATokensOwner(string prefix)
     {
-        foreach (var on in new[] { true, false })
+        var all = PermissionSeeder.Permissions.Select(p => p.Slug).ToArray();
+        foreach (var (on, owner, browser, expected) in new[]
+                 {
+                     (true, Array.Empty<string>(), all, 403),
+                     (true, all, Array.Empty<string>(), Reached),
+                     (false, Array.Empty<string>(), Array.Empty<string>(), Reached),
+                 })
         {
-            await using var host = await StartAsync(prefix, rolesPermissions: on);
+            await using var host = await StartAsync(prefix, on, new() { ["1"] = browser, ["2"] = owner });
             await host.SeedAsync(async db =>
             {
                 db.ApiTokens.Add(new ApiToken
                 {
-                    TokenableId = 1,
+                    TokenableId = 2,
                     TokenableType = "User",
                     Name = "cli",
                     Abilities = """["agent","admin"]""",
@@ -176,9 +226,9 @@ public class StaffRouteGuardTests
             var answers = (await AnswersAsync(host, typeof(StaffController), "staff-token"))
                 .Select(a => (Name: $"{a.Item3} {a.Item1.RoutePattern.RawText} ({Name(a.Item2)})", Action: a.Item2.ActionName, Status: a.Item4)).ToList();
 
-            // A token is validated for its owner whatever they may do. Without the switch every token passes.
+            // A token is validated for its owner whatever they may do.
             Assert.True(answers.Count > 10, $"only {answers.Count} staff API endpoints found");
-            Assert.Empty(answers.Where(a => a.Status != (on && a.Action != nameof(StaffController.Validate) ? 403 : Reached)));
+            Assert.DoesNotContain(answers, a => a.Status != (a.Action == nameof(StaffController.Validate) ? Reached : expected));
         }
     }
 
@@ -193,7 +243,8 @@ public class StaffRouteGuardTests
 
     private static string Name(ControllerActionDescriptor action) => action.ControllerName + "." + action.ActionName;
 
-    private static async Task<EscalatedTestHost> StartAsync(string prefix, bool rolesPermissions = true)
+    private static async Task<EscalatedTestHost> StartAsync(
+        string prefix, bool rolesPermissions = true, Dictionary<string, string[]>? roles = null, Action<IServiceCollection>? services = null)
     {
         var host = await EscalatedTestHost.StartAsync(
             options =>
@@ -205,12 +256,16 @@ public class StaffRouteGuardTests
                 options.Access.TwoFactor = options.Access.Sso = true;
                 options.Access.RolesPermissions = rolesPermissions;
             },
-            services => services.Configure<MvcOptions>(mvc =>
+            collection =>
             {
-                // After Escalated's guards, before the filters of a controller and the action.
-                mvc.Filters.Add(new ReachedFilter());
-                if (prefix == HostConvention) mvc.Conventions.Add(new MountedConvention());
-            }),
+                collection.Configure<MvcOptions>(mvc =>
+                {
+                    // After Escalated's guards, before the filters of a controller and the action.
+                    mvc.Filters.Add(new ReachedFilter());
+                    if (prefix == HostConvention) mvc.Conventions.Add(new MountedConvention());
+                });
+                services?.Invoke(collection);
+            },
             app => app.Use((context, next) =>
             {
                 // Straight to one endpoint, so that no address is shadowed by another.
@@ -221,8 +276,27 @@ public class StaffRouteGuardTests
 
                 return next(context);
             }));
-        await host.GrantRoleAsync("1", "escalated-admin");
-        await host.GrantRoleAsync("1", "escalated-agent");
+        foreach (var user in new[] { "1" }.Union(roles?.Keys.ToArray() ?? Array.Empty<string>()))
+        {
+            await host.GrantRoleAsync(user, "escalated-admin");
+            await host.GrantRoleAsync(user, "escalated-agent");
+        }
+
+        if (roles is null) return host;
+        using var scope = host.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<PermissionSeeder>().SeedAsync();
+        foreach (var (user, slugs) in roles)
+        {
+            await host.GrantRoleAsync(user, "test-" + user);
+            await host.SeedAsync(async db =>
+            {
+                var role = db.Roles.Single(r => r.Slug == "test-" + user);
+                db.RolePermissions.AddRange(db.Permissions.Where(p => slugs.Contains(p.Slug)).Select(p => p.Id).ToList()
+                    .Select(id => new RolePermission { RoleId = role.Id, PermissionId = id }));
+                await db.SaveChangesAsync();
+            });
+        }
+
         return host;
     }
 
@@ -245,8 +319,9 @@ public class StaffRouteGuardTests
         {
             if (endpoints[i] is not RouteEndpoint endpoint
                 || endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() is not { } action
-                || action.ControllerTypeInfo.Assembly != typeof(EscalatedDbContext).Assembly
-                || (controller is not null && action.ControllerTypeInfo != controller))
+                || (controller is null
+                    ? action.ControllerTypeInfo.Assembly != typeof(EscalatedDbContext).Assembly
+                    : action.ControllerTypeInfo != controller))
             {
                 continue;
             }

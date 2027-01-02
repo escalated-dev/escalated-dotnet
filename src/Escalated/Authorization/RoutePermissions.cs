@@ -81,18 +81,40 @@ public static partial class RoutePermissions
     /// controller declares, so the same entries, feature switches and two-factor rules apply at
     /// whatever address it answers: under a <c>RoutePrefix</c> or not, in an embedded admin (ADR
     /// 2026-11-05-embeddable-admin), or moved by a convention of the host. An action of the host is
-    /// read from its address, and so is one on a controller of the host's that names the route itself
-    /// because the class of Escalated's it derives from has none. Null when there is no template; see <see cref="IsStaffAction"/>.
+    /// read from its address. On a controller of the host's whose base class leaves the route to it,
+    /// however the host gives it, see <see cref="InHostArea"/>. Null when there is no template; see
+    /// <see cref="IsStaffAction"/>.
     /// </summary>
     public static string? Template(ActionDescriptor action, string routePrefix)
     {
-        if (OwnController(action) is { } controller && !RoutedByHost((ControllerActionDescriptor)action, controller))
+        var embedded = action.EndpointMetadata?.OfType<EscalatedEmbeddedAdminMetadata>().FirstOrDefault();
+        var address = Template(embedded?.StandaloneTemplate ?? action.AttributeRouteInfo?.Template, routePrefix);
+        if (OwnController(action) is not { } controller)
         {
-            return Declared.GetValue(action, _ => new DeclaredTemplate(DeclaredBy((ControllerActionDescriptor)action, controller))).Value;
+            return address;
         }
 
-        var embedded = action.EndpointMetadata?.OfType<EscalatedEmbeddedAdminMetadata>().FirstOrDefault();
-        return Template(embedded?.StandaloneTemplate ?? action.AttributeRouteInfo?.Template, routePrefix);
+        var declared = Declared.GetValue(action, _ => new DeclaredTemplate(DeclaredBy((ControllerActionDescriptor)action, controller))).Value;
+        return LeavesRouteToHost((ControllerActionDescriptor)action, controller)
+            ? InHostArea((ControllerActionDescriptor)action, address, declared)
+            : declared;
+    }
+
+    /// <summary>
+    /// An action on a controller of the host's whose base class has no route of its own. One that the
+    /// base class declares needs the same permission in any area: the one its address ends with, or the
+    /// agent's when the host calls its area something else. One the host adds is read from its address.
+    /// </summary>
+    private static string? InHostArea(ControllerActionDescriptor action, string? address, string? declared)
+    {
+        if (action.MethodInfo.GetBaseDefinition().DeclaringType?.Assembly != typeof(RoutePermissions).Assembly || declared is null)
+        {
+            // Without a route prefix, /agent and /admin are where the prefix would be.
+            return address is not null && (Under(address, "/agent") || Under(address, "/admin")) ? "/P" + address : address;
+        }
+
+        var admin = address is not null && address.EndsWith("/admin" + declared, StringComparison.OrdinalIgnoreCase);
+        return (admin ? "/P/admin" : "/P/agent") + declared;
     }
 
     private sealed record DeclaredTemplate(string? Value);
@@ -116,11 +138,9 @@ public static partial class RoutePermissions
         return null;
     }
 
-    private static bool RoutedByHost(ControllerActionDescriptor action, Type controller) =>
-        action.ControllerTypeInfo != controller && !HasRoute(controller) && HasRoute(action.ControllerTypeInfo);
-
-    private static bool HasRoute(Type controller) =>
-        controller.GetCustomAttributes(inherit: true).OfType<IRouteTemplateProvider>().Any();
+    /// <summary>Only the ticket pages do: their addresses start at the area the deriving class is for.</summary>
+    private static bool LeavesRouteToHost(ControllerActionDescriptor action, Type controller) =>
+        controller == typeof(Controllers.Ui.TicketPageControllerBase) && action.ControllerTypeInfo != controller;
 
     private static string? DeclaredBy(ControllerActionDescriptor action, Type controller)
     {
