@@ -356,6 +356,44 @@ public class ChatTransferTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DepartmentOnlyTransfer_OutOfTheAgentsSight_IsRoutedOrLeftWaiting(bool fails)
+    {
+        // Set once the chat is there: only the look-up for routing may fail.
+        var failing = false;
+        await using var host = await StartAsync(options =>
+        {
+            options.Visibility = "department";
+            options.TicketAccessUserResolver = id => failing && id == "routed"
+                ? throw new TaskCanceledException("timeout")
+                : Task.FromResult<System.Security.Claims.ClaimsPrincipal?>(new(new System.Security.Claims.ClaimsIdentity(
+                    new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, id) }, "host")));
+        });
+        await host.GrantRoleAsync("routed", "escalated-agent");
+        var (billing, sales) = (await DepartmentAsync(host), await DepartmentAsync(host));
+        await host.SeedAsync(async db =>
+        {
+            db.DepartmentAgents.Add(new DepartmentAgent { DepartmentId = billing, AgentId = "from" });
+            db.DepartmentAgents.Add(new DepartmentAgent { DepartmentId = sales, AgentId = "routed" });
+            db.ChatRoutingRules.Add(new ChatRoutingRule { Name = "Sales", DepartmentId = sales, AgentId = "routed", IsActive = true });
+            db.AgentProfiles.Add(new AgentProfile { UserId = "routed", ChatStatus = "online" });
+            await db.SaveChangesAsync();
+        });
+        var session = await ActiveChatAsync(host, billing);
+        failing = fails;
+
+        using var response = await TransferAsync(host, session.Id, new { department_id = sales });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var fresh = await SessionAsync(host, session.Id);
+        Assert.Equal(fails ? ("waiting", null) : ("active", "routed"), (fresh.Status, fresh.AgentId));
+        var ticket = await TicketAsync(host, session.TicketId);
+        Assert.Equal((fails ? null : "routed", (int?)sales), (ticket.AssignedTo, ticket.DepartmentId));
+        Assert.Single(await DeliveriesAsync(host, "chat.transferred"));
+    }
+
+    [Theory]
     [InlineData(null, "/support")]
     [InlineData("helpdesk", "/helpdesk")]
     public async Task TheNamedRoute_TransfersFromTheTicketPage(string? prefix, string mount)

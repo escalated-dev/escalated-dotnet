@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the database makes the host repeat keeps what others changed in between.
 - An agent who hands a chat and its department to another agent is no longer answered with 404 when only
   the new agent can see the ticket.
+- A chat transferred to a department stays transferred and waits in the queue when looking for an agent
+  there fails. The request was answered with an error although the transfer was done.
 - Assigning several tickets at once to somebody who has left the staff says how many were not assigned.
 - With a `RoutePrefix` of your own, the two-factor redirects and the challenge form use the pages' real
   address (`/support/...`). They led to 404.
