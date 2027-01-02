@@ -120,6 +120,32 @@ public class StaffRouteGuardTests
         }
     }
 
+    /// <summary>A ticket area of the host's own: the base class has no route, so the host names it.</summary>
+    [Route("helpdesk/agent")]
+    private sealed class HostTicketsController(TicketPageServices services) : TicketPageControllerBase(services)
+    {
+        protected override string Area => "agent";
+        protected override string IndexComponent => "Host/Index";
+        protected override string ShowComponent => "Host/Show";
+    }
+
+    [Fact]
+    public void AHostsControllerKeepsItsOwnRouteWhenItsBaseDeclaresNone()
+    {
+        var action = new ControllerActionDescriptor
+        {
+            ControllerTypeInfo = typeof(HostTicketsController).GetTypeInfo(),
+            MethodInfo = typeof(HostTicketsController).GetMethod("Index")!,
+            AttributeRouteInfo = new() { Template = "helpdesk/agent/tickets" },
+            EndpointMetadata = new List<object>(),
+        };
+
+        var template = RoutePermissions.Template(action, "helpdesk");
+
+        Assert.Equal("/P/agent/tickets", template);
+        Assert.Equal(new[] { "ticket.view" }, RoutePermissions.Mapped("GET", template!));
+    }
+
     /// <summary>Whether the endpoint is for staff, from its policy. Anything not open to customers or guests is.</summary>
     private static bool IsStaff(RouteEndpoint endpoint, ControllerActionDescriptor action)
     {

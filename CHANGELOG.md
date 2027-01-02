@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With roles and permissions on, a ticket controller of your own that names its route itself keeps the
+  permissions of that route. Its pages could answer 403.
 - With a `RoutePrefix` of your own, the two-factor setup page sends its forms to addresses that exist.
 - A wrong code while setting up two-factor returns to the setup page, with the error, also when the
   browser sends no `Referer`. It went to the challenge page, which sent the user on to the inbox.
