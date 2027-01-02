@@ -7,6 +7,7 @@ using Escalated.Enums;
 using Escalated.Events;
 using Escalated.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Escalated.Services;
@@ -19,6 +20,7 @@ public class ChatSessionService
 {
     private readonly EscalatedDbContext _db;
     private readonly TicketAccess? _access;
+    private readonly ILogger<ChatSessionService>? _logger;
     private readonly TicketService _ticketService;
     private readonly ChatRoutingService _routing;
     private readonly IEscalatedEventDispatcher _events;
@@ -29,10 +31,11 @@ public class ChatSessionService
         TicketService ticketService,
         ChatRoutingService routing,
         IEscalatedEventDispatcher events,
-        IOptions<EscalatedOptions> options, TicketAccess? access = null)
+        IOptions<EscalatedOptions> options, TicketAccess? access = null, ILogger<ChatSessionService>? logger = null)
     {
         _db = db;
         _access = access;
+        _logger = logger;
         _ticketService = ticketService;
         _routing = routing;
         _events = events;
@@ -243,25 +246,30 @@ public class ChatSessionService
 
         await _events.DispatchAsync(new ChatSessionTransferredEvent(session, fromAgentId, toAgentId, toDepartmentId), ct);
 
-        if (toAgentId is null)
-        {
-            var route = await _routing.ResolveAsync(toDepartmentId, ct);
-            if (!string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, session.TicketId, ct)))
-            {
-                try
-                {
-                    session = await AcceptAsync(session.Id, route.AgentId, ct);
-                }
-                catch (ChatTakenException)
-                {
-                    // Someone took it from the queue first. The transfer itself is done: answer with the chat as it is now.
-                    if (await FindByIdAsync(session.Id, ct) is not { } current) throw;
-                    session = current;
-                }
-            }
-        }
+        return toAgentId is null
+            ? await TicketAccessScope.WithoutVisibilityAsync(() => RouteTransferredAsync(session, toDepartmentId, ct))
+            : session;
+    }
 
-        return session;
+    /// <summary>
+    /// Gives a chat that went back to the queue to the agent routing picks. The transfer itself is done:
+    /// whatever goes wrong here leaves the chat as it is now, waiting or taken by someone else.
+    /// </summary>
+    private async Task<ChatSession> RouteTransferredAsync(ChatSession session, int? departmentId, CancellationToken ct)
+    {
+        try
+        {
+            var route = await _routing.ResolveAsync(departmentId, ct);
+            return !string.IsNullOrEmpty(route.AgentId) && (_access is null || await _access.MayBeAssignedAsync(route.AgentId, session.TicketId, ct))
+                ? await AcceptAsync(session.Id, route.AgentId, ct)
+                : session;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            if (ex is not ChatTakenException)
+                _logger?.LogWarning(ex, "Chat {ChatSessionId} was transferred but could not be routed to an agent", session.Id);
+            return await FindByIdAsync(session.Id, ct) ?? session;
+        }
     }
 
     /// <summary>
