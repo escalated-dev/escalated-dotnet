@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A chat transfer that is refused or fails changes nothing on the ticket. It could reset the time of the
   last update, and keep the new department.
 - Assigning several tickets at once to somebody who has left the staff says how many were not assigned.
+- With a `RoutePrefix` of your own, the two-factor redirects and the challenge form use the pages' real
+  address (`/support/...`). They led to 404.
 - When the best match by skill cannot take a ticket, automatic assignment takes the next best match
   instead of leaving skills out of account.
 - Automations read the condition "Hours since assigned", which was ignored, so that the automation

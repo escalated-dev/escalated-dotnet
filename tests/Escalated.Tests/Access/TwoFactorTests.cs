@@ -233,6 +233,48 @@ public class TwoFactorTests
         Assert.Equal("https://cdn.example.com/a.pdf", (await agent.GetAsync(others)).Headers.Location!.ToString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task On_ADownloadLeadsToTheTwoFactorPagesUnderAnotherRoutePrefix(bool enrolled)
+    {
+        await using var host = await EscalatedTestHost.StartAsync(options =>
+        {
+            options.Ui.Enabled = true;
+            options.Access.TwoFactor = true;
+            options.RoutePrefix = "helpdesk";
+        });
+        var agent = await StaffAsync(host, "1", admin: false);
+        var secret = enrolled ? await EnrolAsync(host, "1") : null;
+        var download = await host.QueryAsync(async db =>
+        {
+            db.Settings.Add(new EscalatedSettings { Key = "two_factor_required", Value = "1" });
+            var ticket = new Ticket { Reference = "ESC-1", Subject = "Subject", RequesterId = "customer" };
+            db.Tickets.Add(ticket);
+            await db.SaveChangesAsync();
+            var attachment = new Attachment { AttachableType = "ticket", AttachableId = ticket.Id, Filename = "a.pdf", Disk = "s3", Path = "https://cdn.example.com/a.pdf" };
+            db.Attachments.Add(attachment);
+            await db.SaveChangesAsync();
+            return $"/support/attachments/{attachment.Id}/download";
+        });
+
+        var page = (await agent.GetAsync(download)).Headers.Location!.ToString();
+        var shown = await agent.PageAsync(page);
+        Assert.Equal(enrolled ? "Escalated/Auth/TwoFactorChallenge" : "Escalated/Admin/Settings/TwoFactor", shown.GetProperty("component").GetString());
+        if (secret is null)
+        {
+            await agent.PostAsync(page + "/setup", new { });
+            var refused = await agent.PostAsync(page + "/confirm", new { code = "123" });
+            Assert.Equal(page, refused.Headers.Location!.ToString());
+            return;
+        }
+
+        var action = new Uri(shown.GetProperty("props").GetProperty("action").GetString()!).AbsolutePath;
+        Assert.Equal(page, (await agent.PostAsync(action, new { code = WrongCode(secret) })).Headers.Location!.ToString());
+        var passed = await agent.PostAsync(action, new { code = NextCode(secret) });
+        Assert.Equal(download, passed.Headers.GetValues("X-Inertia-Location").Single());
+    }
+
     [Fact]
     public async Task On_ARecoveryCodePassesOnce()
     {
